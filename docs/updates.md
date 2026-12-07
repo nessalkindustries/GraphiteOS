@@ -1,0 +1,41 @@
+# What is tested, and how updates reach you
+
+## Where updates come from
+- **Arch packages** (core, extra, multilib): the ISO and the first install use one pinned Arch Linux
+  Archive day (`GRAPHITE_SNAPSHOT`, default in `build.sh`). After the install, pacman is switched back to
+  the **live Arch mirrors**, so security fixes keep flowing. Installed systems follow live Arch.
+- **Graphite packages** (`graphite-config`, `graphite-keyring`, the meta-packages, the agent): the signed
+  `[graphite]` repo, listed after the Arch repos. New builds go to the **testing** channel first, then are
+  **promoted** to stable (docs/package-repo.md).
+- `graphite update` is the only updater: Arch news, a labelled Snapper pre-update snapshot, `pacman -Syu`,
+  migrations, pacnew report, `arch-audit -u`. Undo with `graphite rollback N` (docs/recovery.md).
+
+## What a test run does and does not tell you
+| Profile (tests/README.md) | Covers | Does not cover |
+|---|---|---|
+| `desktop` (~95 min) | install, `graphite update` against live Arch, snapshot and rollback boots, every smoke check | other hardware; Arch packages released after the run |
+| `quick` (~55 min) | install, one boot, core selftest, core desktop smoke | `graphite update` unless `--checks update` is added; rollback; heavy smoke |
+| `quick --checks update` | the above plus `graphite update` / `pacman -Syu` against live Arch (~8 min more) | rollback; heavy smoke |
+| `--packages` (package-only) | one injected Graphite package on the last good ISO | the live-Arch update path unless combined with `update` |
+
+We **test, we do not hold back Arch.** A passing run says: this Graphite commit installed and updated
+against live Arch **on that day**. Arch moves daily; a later Arch update may not have been tested. The
+safety net for that is the pre-update snapshot and rollback, not a delay.
+
+## Last tested
+`docs/last-tested.md` lists passing runs (date, commit, profile, checks, ISO, archive day, whether
+`graphite update` ran against live Arch). After a run passes, record it by hand:
+```sh
+tools/record-tested.sh desktop --iso graphite-YYYY.MM.DD-x86_64.iso
+tools/record-tested.sh quick --checks core,desktop,repo,update --note 'testing channel'
+```
+It writes only that file, needs a clean tree, and never runs tests or publishes.
+
+## Gates
+- **ISO release:** a passing `desktop` run, as today.
+- **Promoting a Graphite-package build from testing to stable:** a passing run that included the update
+  path, at least `quick --checks update` (or `--packages <the package> --checks update`). The gate is
+  Mathias's call (see the PR notes); change it here if he picks another.
+- Any promote and any release still needs Mathias's OK.
+
+Security fixes use the fast path in docs/security-playbook.md.

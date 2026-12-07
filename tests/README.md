@@ -84,6 +84,7 @@ Run these on the host; they do not boot a VM or build an ISO:
 tests/harness-check.sh          # argument parsing, check groups, package-injection script
 tests/agent-check.sh            # graphite-agent unit tests
 tests/repo-sync-pair-check.sh   # [graphite] db+sig pair / mixed-pair workaround
+tests/publish-check.sh          # publish / promote / record-tested against a local dir (no R2, no VM)
 ```
 
 ## Other flags

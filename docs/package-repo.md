@@ -47,9 +47,37 @@ tools/publish-repo.sh out/graphite-repo --yes    # upload to R2 (static files)
   `graphite update` refreshes it before the main `-Syu`, so a rotated key is trusted before
   packages signed with it arrive. Rotation and revocation: docs/key-rotation.md.
 - `graphite repo` shows the servers, signature policy, keyring version and trusted keys.
-- Not live yet. **Mathias:** create the real signing key, decide where the private key lives,
-  and create the bucket and route `download.graphiteos.org/repo/`. Until then builds leave
-  `GRAPHITE_REPO_URL` empty and nothing changes for users.
+- Live: releases are signed with the real repo key and published to R2, served at
+  `https://download.graphiteos.org/repo/x86_64/`. Release ISOs bake that URL in; a build that leaves
+  `GRAPHITE_REPO_URL` empty has no remote repo. The private key stays offline (docs/key-rotation.md).
+
+## Channels: testing and stable
+One bucket, two static paths. Default users only ever see **stable**:
+
+| Channel | R2 path | URL |
+|---|---|---|
+| stable (default) | `repo/x86_64` | `https://download.graphiteos.org/repo/x86_64/` |
+| testing | `repo/testing/x86_64` | `https://download.graphiteos.org/repo/testing/x86_64/` |
+
+```sh
+tools/publish-repo.sh out/graphite-repo --channel testing          # dry run
+tools/publish-repo.sh out/graphite-repo --channel testing --yes    # upload to testing
+# ...test it (docs/updates.md), then promote the same signed files to stable:
+tools/promote-repo.sh                                              # dry run
+tools/promote-repo.sh --yes
+```
+- Promote copies the testing files to stable unchanged (no rebuild, no re-signing). It verifies every
+  signature before uploading, uploads packages first and the database last, and refuses when testing is
+  signed with a different key than stable (a key rotation, docs/key-rotation.md; `--allow-key-change`).
+- `tools/publish-repo.sh` with no `--channel` still publishes to stable, as before.
+- Nothing points at testing by default. To try it on a test machine, add one line **above** the
+  existing stable `Server =` line in the `[graphite]` section of `/etc/pacman.conf`:
+  `Server = https://download.graphiteos.org/repo/testing/$arch`. Same key, same `SigLevel = Required`.
+  Remove the line to return to stable. There is no `graphite update --testing` switch (yet).
+- Both paths are static files on the existing bucket: $0. Whether the custom domain serves the
+  `repo/testing/` prefix is checked on the first real testing publish (the domain serves the bucket).
+- Box test, no R2 and no VM: `tests/publish-check.sh` (a local directory stands in for the bucket via
+  `GRAPHITE_PUBLISH_ROOT`).
 
 Test: the QEMU harness signs with a throwaway key and serves the repo over HTTP as the
 "remote". After install it swaps in a rebuilt repo with every `pkgrel` bumped
