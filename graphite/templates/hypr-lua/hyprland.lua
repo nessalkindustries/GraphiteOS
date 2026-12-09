@@ -94,6 +94,8 @@ end
 hl.window_rule({ name = "steam-immediate", match = { class = "^(steam_app_.*)$" }, immediate = true })
 hl.window_rule({ name = "float-utils", match = { class = "^(pavucontrol|nm-connection-editor|blueman-manager)$" }, float = true })
 hl.window_rule({ name = "float-pip", match = { title = "^(Picture-in-Picture)$" }, float = true })
+-- Graphite Agent panel: a floating, centred window (no title bar: Qt decorations are off above)
+hl.window_rule({ name = "float-agent", match = { title = "^(Graphite Agent)$" }, float = true, center = true })
 
 local function exec(cmd) return hl.dsp.exec_cmd(cmd) end
 -- One literal hl.bind per line: graphite-keybinds (Super+K) parses `hl.bind("KEYS", ...) -- text`.

@@ -2102,7 +2102,9 @@ def panel(action):
     if model_path() and health() == "down":   # warm up while the panel opens
         subprocess.run(["systemctl", "--user", "start", "--no-block", SERVICE],
                        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-    subprocess.Popen(["qs", "-c", "graphite-agent"], start_new_session=True,
+    # no Qt title bar on the panel, even if this was started outside the Hyprland session env
+    env = dict(os.environ, QT_WAYLAND_DISABLE_WINDOWDECORATION="1")
+    subprocess.Popen(["qs", "-c", "graphite-agent"], start_new_session=True, env=env,
                      stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     return 0
 
