@@ -52,4 +52,25 @@ cmd='kitty -e sh -c "echo \"hi\" $HOME"'
 PATH=$t/bin:$PWD/graphite/bin:$PATH graphite/bin/graphite-hypr-dispatch exec "$cmd"
 sed -n 's/^dispatch hl.dsp.exec_cmd(\(.*\))$/return \1/p' "$t/hc.log" > "$t/q.lua"
 [[ $("$LUA" -e "io.write(dofile('$t/q.lua'))") == "$cmd" ]] && ok "dispatch exec quotes commands for Lua" || bad "dispatch exec quoting"
+# migration 1796832000: the Graphite Agent float/centre rule reaches existing configs (idempotent, edits kept)
+mig=graphite/migrations/1796832000.sh
+for kind in lua conf; do
+  d=$t/mig-$kind; mkdir -p "$d/.config/hypr"
+  if [[ $kind = lua ]]; then f=$d/.config/hypr/hyprland.lua; grep -v 'float-agent\|Agent panel: a floating' graphite/templates/hypr-lua/hyprland.lua > "$f"
+  else f=$d/.config/hypr/hyprland.conf; grep -v '(Graphite Agent)\|Agent panel: a floating' graphite/config/hypr/hyprland.conf > "$f"; fi
+  echo "-- user edit $kind" >> "$f"; before=$(wc -l < "$f"); cp "$f" "$d/orig"
+  HOME=$d bash -euo pipefail "$mig" >/dev/null
+  grep -Fc '(Graphite Agent)' "$f" | grep -qx 1 && ok "migration adds the $kind rule once" || bad "migration $kind rule"
+  [[ $(wc -l < "$f") -eq $((before + 2)) && -z $(diff "$d/orig" "$f" | grep '^<') ]] && ok "migration $kind: only 2 lines added, user lines kept" || bad "migration $kind changed other lines"
+  [[ $kind = lua && -n $LUAC ]] && { "$LUAC" -p "$f" && ok "migrated hyprland.lua still has valid syntax" || bad "migrated lua syntax"; }
+  [[ $kind = lua ]] && { HOME=$t "$LUA" "$t/stub.lua" "$f" >/dev/null 2>&1 && ok "migrated hyprland.lua dry run" || bad "migrated lua dry run"; }
+  cp "$f" "$d/once"; HOME=$d bash -euo pipefail "$mig" >/dev/null
+  cmp -s "$d/once" "$f" && ok "migration $kind is idempotent" || bad "migration $kind ran twice differently"
+done
+d=$t/mig-noanchor; mkdir -p "$d/.config/hypr"; printf -- '-- mine, no pip rule' > "$d/.config/hypr/hyprland.lua"   # no trailing newline
+HOME=$d bash -euo pipefail "$mig" >/dev/null
+[[ $(head -1 "$d/.config/hypr/hyprland.lua") == "-- mine, no pip rule" && $(grep -c 'float-agent' "$d/.config/hypr/hyprland.lua") -eq 1 ]] && ok "migration appends when the anchor rule is gone" || bad "migration no-anchor"
+[[ -n $LUAC ]] && { "$LUAC" -p "$d/.config/hypr/hyprland.lua" && ok "appended file keeps valid syntax" || bad "appended lua syntax"; }
+d=$t/mig-none; mkdir -p "$d"; HOME=$d bash -euo pipefail "$mig" >/dev/null && [[ ! -e $d/.config/hypr ]] && ok "migration with no hypr config does nothing" || bad "migration with no config"
+grep -q 'center = true' graphite/templates/hypr-lua/hyprland.lua && ok "template rule uses center = true (Hyprland Lua effect 'center')" || bad "template center"
 exit $fail

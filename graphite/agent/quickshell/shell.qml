@@ -13,6 +13,11 @@
 // handed to `graphite-agent cloud key` on stdin, stored in your keyring or a 0600 file) and the
 // on/off switch. While an answer goes to the cloud the header pill turns amber: "Grok · cloud".
 // Window title "Graphite Agent"; IPC target "agent" (ask/stop/state/tab/quit).
+// Look (restyle): same palette as the Quickshell bar (Colors.qml, the active theme), the bar's
+// font (JetBrainsMono Nerd Font), 12 px rounded cards like the bar and the windows, pill buttons,
+// tabs and status chips (fully rounded). Header: crystal G + name + status pills; its empty space
+// drags the window (no title bar needed). Qt's own title bar is off through
+// QT_WAYLAND_DISABLE_WINDOWDECORATION=1 (Hyprland sets it; `graphite-agent toggle` sets it too).
 import Quickshell
 import Quickshell.Io
 import QtQuick
@@ -43,6 +48,7 @@ ShellRoot {
     property int heardFor: 0           // seconds listened so far
     property bool spoken: false        // the last question was spoken: read the answer aloud
     property bool speaking: sayP.running
+    readonly property string uiFont: "JetBrainsMono Nerd Font"   // the bar's font
 
     function refresh() { if (!notesP.running) notesP.running = true; if (!histP.running) histP.running = true; if (!actsP.running) actsP.running = true; }
     function decide(verb, id) { if (actP.running) return; actP.command = ["graphite-agent", verb, String(id), "--jsonl"]; actP.running = true; }
@@ -151,39 +157,48 @@ ShellRoot {
         property string label: ""
         property bool on: false
         signal clicked()
-        implicitWidth: Math.max(80, t.implicitWidth + 24); implicitHeight: 32; radius: 8
+        implicitWidth: Math.max(80, t.implicitWidth + 32); implicitHeight: 32; radius: height / 2
         color: on ? Colors.accent : (m.containsMouse ? Colors.overlay : Colors.surface)
-        border.color: Colors.overlay; border.width: on ? 0 : 1
-        Text { id: t; anchors.centerIn: parent; text: b.label; font.pixelSize: 13; color: b.on ? Colors.accentText : Colors.foreground }
+        border.color: on ? Colors.accent : (m.containsMouse ? Colors.accent : Colors.overlay); border.width: 1
+        Behavior on color { ColorAnimation { duration: 100 } }
+        Text { id: t; anchors.centerIn: parent; text: b.label; font.family: root.uiFont; font.pixelSize: 13
+            font.bold: b.on; color: b.on ? Colors.accentText : Colors.foreground }
         MouseArea { id: m; anchors.fill: parent; hoverEnabled: true; onClicked: b.clicked() }
     }
 
     FloatingWindow {
         id: win
         title: "Graphite Agent"
-        implicitWidth: 600; implicitHeight: 540
+        implicitWidth: 640; implicitHeight: 560
         color: Colors.background
         onClosed: { if (listenP.running) listenP.signal(2); root.shutUp(); root.stop(); Qt.quit(); }
 
         ColumnLayout {
-            anchors { fill: parent; margins: 18 } spacing: 12
+            anchors { fill: parent; margins: 20 } spacing: 14
 
-            RowLayout { Layout.fillWidth: true; spacing: 10
-                Text { text: "Graphite Agent"; color: Colors.foreground; font.pixelSize: 20; font.bold: true }
+            Item {   // header: crystal G, name, status pills; drag the empty space to move the window
+                Layout.fillWidth: true; implicitHeight: header.implicitHeight
+                MouseArea { anchors.fill: parent; cursorShape: Qt.OpenHandCursor; onPressed: win.startSystemMove() }
+            RowLayout { id: header; anchors.fill: parent; spacing: 10
+                Image {   // crystal G, as on the bar
+                    source: "file:///usr/share/icons/hicolor/scalable/apps/graphiteos.svg"
+                    sourceSize.width: 22; sourceSize.height: 22; Layout.preferredWidth: 22; Layout.preferredHeight: 22
+                }
+                Text { text: "Graphite Agent"; color: Colors.foreground; font.family: root.uiFont; font.pixelSize: 18; font.bold: true }
                 Item { Layout.fillWidth: true }
                 Rectangle {   // microphone indicator: visible whenever the mic is recording
                     visible: root.phase !== ""; implicitHeight: 26; implicitWidth: mic.implicitWidth + 22; radius: 13
                     color: root.phase === "listening" ? Colors.red : Colors.surface; border.color: Colors.overlay; border.width: 1
                     Row { id: mic; anchors.centerIn: parent; spacing: 6
                         Rectangle { width: 8; height: 8; radius: 4; anchors.verticalCenter: parent.verticalCenter; color: Colors.background; visible: root.phase === "listening" }
-                        Text { color: root.phase === "listening" ? Colors.background : Colors.foreground; font.pixelSize: 12; font.bold: root.phase === "listening"
+                        Text { color: root.phase === "listening" ? Colors.background : Colors.foreground; font.family: root.uiFont; font.pixelSize: 12; font.bold: root.phase === "listening"
                             text: root.phase === "listening" ? "Mic on · " + root.heardFor + " s / 30 s" : "Transcribing…" } }
                 }
                 Rectangle {   // cloud indicator: amber whenever the current answer goes to xAI
                     visible: root.via === "cloud" || (root.via === "" && !!root.cl.enabled)
                     implicitHeight: 26; implicitWidth: cloudPill.implicitWidth + 22; radius: 13
                     color: root.via === "cloud" ? root.amber : Colors.surface; border.color: root.amber; border.width: 1
-                    Text { id: cloudPill; anchors.centerIn: parent; font.pixelSize: 12; font.bold: root.via === "cloud"
+                    Text { id: cloudPill; anchors.centerIn: parent; font.family: root.uiFont; font.pixelSize: 12; font.bold: root.via === "cloud"
                         color: root.via === "cloud" ? Colors.background : Colors.foreground
                         text: root.via === "cloud" ? "☁ Grok · cloud · " + root.cl.model : "Grok tier on · " + (root.cl.used_today || 0) + "/" + root.cl.cap + " today" } }
                 Rectangle {   // local / offline indicator + model state
@@ -192,9 +207,10 @@ ShellRoot {
                     Row { id: pill; anchors.centerIn: parent; spacing: 6
                         Rectangle { width: 8; height: 8; radius: 4; anchors.verticalCenter: parent.verticalCenter
                             color: !root.st.model ? Colors.red : (root.st.server === "ready" ? Colors.accent : Colors.muted) }
-                        Text { color: Colors.foreground; font.pixelSize: 12
+                        Text { color: Colors.foreground; font.family: root.uiFont; font.pixelSize: 12
                             text: "Local model · offline" + (!root.st.model ? " · no model" : root.st.server === "ready" ? "" : root.st.server === "loading" ? " · loading" : " · unloaded") } }
                 }
+            }
             }
 
             RowLayout { Layout.fillWidth: true; spacing: 6
@@ -209,38 +225,41 @@ ShellRoot {
                 currentIndex: ["ask", "notes", "history", "grok"].indexOf(root.tab)
 
             ColumnLayout { spacing: 12   // Ask
-            Rectangle { Layout.fillWidth: true; implicitHeight: 38; radius: 8; color: Colors.surface; border.color: Colors.overlay; border.width: 1
-                TextInput { id: q; anchors { fill: parent; leftMargin: 12; rightMargin: 12 } verticalAlignment: TextInput.AlignVCenter
-                    color: Colors.foreground; font.pixelSize: 14; clip: true; focus: true
+            Rectangle { Layout.fillWidth: true; implicitHeight: 42; radius: height / 2; color: Colors.surface
+                border.color: q.activeFocus ? Colors.accent : Colors.overlay; border.width: 1
+                Behavior on border.color { ColorAnimation { duration: 120 } }
+                TextInput { id: q; anchors { fill: parent; leftMargin: 18; rightMargin: 18 } verticalAlignment: TextInput.AlignVCenter
+                    color: Colors.foreground; font.family: root.uiFont; font.pixelSize: 14; clip: true; focus: true
                     onAccepted: { root.send(text); text = ""; }
                     Keys.onEscapePressed: listenP.running ? root.listen() : root.speaking ? root.shutUp() : root.busy ? root.stop() : Qt.quit()
-                    Text { visible: !q.text.length; anchors.verticalCenter: parent.verticalCenter; color: Colors.muted; font.pixelSize: 14
+                    Text { visible: !q.text.length; anchors.verticalCenter: parent.verticalCenter; color: Colors.muted; font.family: root.uiFont; font.pixelSize: 14
                         text: root.st.model === false ? "The model is missing: Set up model… below"
                             : root.phase === "listening" ? "Listening… speak now, then Stop (or Esc)"
                             : "Ask about Graphite or this computer (Enter)" + (root.st.stt ? ", or Speak" : "") } } }
 
-            Rectangle { Layout.fillWidth: true; Layout.fillHeight: true; radius: 8; color: Colors.surface; clip: true
-                Flickable { id: fl; anchors { fill: parent; margins: 12 } contentHeight: col.implicitHeight; clip: true
+            Rectangle { Layout.fillWidth: true; Layout.fillHeight: true; radius: 12; color: Colors.surface; clip: true
+                border.color: Colors.overlay; border.width: 1
+                Flickable { id: fl; anchors { fill: parent; margins: 16 } contentHeight: col.implicitHeight; clip: true
                     onContentHeightChanged: if (root.busy) contentY = Math.max(0, contentHeight - height)
                     ColumnLayout { id: col; width: fl.width; spacing: 8
-                        Text { visible: root.question.length > 0; text: root.question; color: Colors.muted; font.pixelSize: 13; wrapMode: Text.Wrap; Layout.fillWidth: true }
-                        Text { visible: root.via !== ""; Layout.fillWidth: true; wrapMode: Text.Wrap; font.pixelSize: 12; font.bold: root.via === "cloud"
+                        Text { visible: root.question.length > 0; text: root.question; color: Colors.muted; font.family: root.uiFont; font.pixelSize: 13; wrapMode: Text.Wrap; Layout.fillWidth: true }
+                        Text { visible: root.via !== ""; Layout.fillWidth: true; wrapMode: Text.Wrap; font.family: root.uiFont; font.pixelSize: 12; font.bold: root.via === "cloud"
                             color: root.via === "cloud" ? root.amber : Colors.muted
                             text: root.via === "cloud" ? "☁ Sent to Grok in the cloud (xAI, " + root.cl.model + "). Notes and file contents stay here unless you allowed them."
                                                        : "Answered on this computer" + (root.viaWhy ? ": " + root.viaWhy : "") }
                         Text { text: root.answer.length ? root.plain(root.answer) : (root.question.length ? (root.busy ? "Thinking…" : "") :
                                      "I can check your Graphite version, disk, memory, network, battery, updates and failed services, read your config files and help with keybinds and settings. Say \"remember …\" to save a note. I can propose a settings change or installing/removing an app; nothing changes until you click Approve, and you can undo it. Speak (Super+Alt+A) to ask out loud; voice stays on this computer and no audio is kept.")
-                               color: root.answer.length ? Colors.foreground : Colors.muted; font.pixelSize: 14; wrapMode: Text.Wrap; textFormat: Text.PlainText; Layout.fillWidth: true }
-                        Text { visible: root.steps.length > 0; text: "Agents: " + root.steps.join(" "); color: Colors.muted; font.pixelSize: 12; wrapMode: Text.Wrap; Layout.fillWidth: true }
-                        Text { visible: root.cited.length > 0; text: "From your notes: " + root.cited; color: Colors.muted; font.pixelSize: 12; Layout.fillWidth: true }
+                               color: root.answer.length ? Colors.foreground : Colors.muted; font.family: root.uiFont; font.pixelSize: 14; wrapMode: Text.Wrap; textFormat: Text.PlainText; Layout.fillWidth: true }
+                        Text { visible: root.steps.length > 0; text: "Agents: " + root.steps.join(" "); color: Colors.muted; font.family: root.uiFont; font.pixelSize: 12; wrapMode: Text.Wrap; Layout.fillWidth: true }
+                        Text { visible: root.cited.length > 0; text: "From your notes: " + root.cited; color: Colors.muted; font.family: root.uiFont; font.pixelSize: 12; Layout.fillWidth: true }
                         Repeater { model: root.pending   // proposed changes: nothing happens until Approve
-                            delegate: Rectangle { Layout.fillWidth: true; radius: 8; color: Colors.overlay
+                            delegate: Rectangle { Layout.fillWidth: true; radius: 12; color: Colors.overlay
                                 border.color: Colors.accent; border.width: 1; implicitHeight: card.implicitHeight + 20
                                 ColumnLayout { id: card; anchors { left: parent.left; right: parent.right; top: parent.top; margins: 10 } spacing: 4
-                                    Text { text: (modelData.kind === "system" ? "System change · " : "Your settings · ") + "a" + modelData.id + (modelData.agent && modelData.agent !== "general" ? " · proposed by the " + (root.agentNames[modelData.agent] || modelData.agent) + " agent" : ""); color: Colors.muted; font.pixelSize: 11 }
-                                    Text { text: modelData.summary; color: Colors.foreground; font.pixelSize: 14; font.bold: true; wrapMode: Text.Wrap; textFormat: Text.PlainText; Layout.fillWidth: true }
+                                    Text { text: (modelData.kind === "system" ? "System change · " : "Your settings · ") + "a" + modelData.id + (modelData.agent && modelData.agent !== "general" ? " · proposed by the " + (root.agentNames[modelData.agent] || modelData.agent) + " agent" : ""); color: Colors.muted; font.family: root.uiFont; font.pixelSize: 11 }
+                                    Text { text: modelData.summary; color: Colors.foreground; font.family: root.uiFont; font.pixelSize: 14; font.bold: true; wrapMode: Text.Wrap; textFormat: Text.PlainText; Layout.fillWidth: true }
                                     Repeater { model: modelData.details
-                                        delegate: Text { text: "• " + modelData; color: Colors.muted; font.pixelSize: 12; wrapMode: Text.Wrap; textFormat: Text.PlainText; Layout.fillWidth: true } }
+                                        delegate: Text { text: "• " + modelData; color: Colors.muted; font.family: root.uiFont; font.pixelSize: 12; wrapMode: Text.Wrap; textFormat: Text.PlainText; Layout.fillWidth: true } }
                                     RowLayout { spacing: 8
                                         Btn { label: root.acting ? "Working…" : "Approve"; on: true; onClicked: root.decide("approve", modelData.id) }
                                         Btn { label: "Deny"; onClicked: root.decide("deny", modelData.id) } } } } }
@@ -248,19 +267,22 @@ ShellRoot {
             }
 
             ColumnLayout { spacing: 8   // Notes: saved only when you ask; data, never instructions
-                Rectangle { Layout.fillWidth: true; implicitHeight: 38; radius: 8; color: Colors.surface; border.color: Colors.overlay; border.width: 1
-                    TextInput { id: noteIn; anchors { fill: parent; leftMargin: 12; rightMargin: 12 } verticalAlignment: TextInput.AlignVCenter
-                        color: Colors.foreground; font.pixelSize: 14; clip: true; maximumLength: 500
+                Rectangle { Layout.fillWidth: true; implicitHeight: 42; radius: height / 2; color: Colors.surface
+                    border.color: noteIn.activeFocus ? Colors.accent : Colors.overlay; border.width: 1
+                    Behavior on border.color { ColorAnimation { duration: 120 } }
+                    TextInput { id: noteIn; anchors { fill: parent; leftMargin: 18; rightMargin: 18 } verticalAlignment: TextInput.AlignVCenter
+                        color: Colors.foreground; font.family: root.uiFont; font.pixelSize: 14; clip: true; maximumLength: 500
                         onAccepted: { if (text.trim().length) root.run(["graphite-agent", "remember", text.trim()]); text = ""; }
-                        Text { visible: !noteIn.text.length; anchors.verticalCenter: parent.verticalCenter; color: Colors.muted; font.pixelSize: 14
+                        Text { visible: !noteIn.text.length; anchors.verticalCenter: parent.verticalCenter; color: Colors.muted; font.family: root.uiFont; font.pixelSize: 14
                             text: "Add a note for the assistant (Enter). No passwords." } } }
-                Rectangle { Layout.fillWidth: true; Layout.fillHeight: true; radius: 8; color: Colors.surface; clip: true
-                    Text { visible: root.notesList.length === 0; anchors.centerIn: parent; color: Colors.muted; font.pixelSize: 13
+                Rectangle { Layout.fillWidth: true; Layout.fillHeight: true; radius: 12; color: Colors.surface; clip: true
+                    border.color: Colors.overlay; border.width: 1
+                    Text { visible: root.notesList.length === 0; anchors.centerIn: parent; color: Colors.muted; font.family: root.uiFont; font.pixelSize: 13
                         text: "No notes. Notes stay on this computer." }
                     ListView { id: nl; anchors { fill: parent; margins: 10 } clip: true; spacing: 6; model: root.notesList
                         delegate: RowLayout { width: nl.width; spacing: 8
-                            Text { text: "n" + modelData.id; color: Colors.muted; font.pixelSize: 12 }
-                            Text { text: modelData.text; color: Colors.foreground; font.pixelSize: 13; wrapMode: Text.Wrap; textFormat: Text.PlainText; Layout.fillWidth: true }
+                            Text { text: "n" + modelData.id; color: Colors.muted; font.family: root.uiFont; font.pixelSize: 12 }
+                            Text { text: modelData.text; color: Colors.foreground; font.family: root.uiFont; font.pixelSize: 13; wrapMode: Text.Wrap; textFormat: Text.PlainText; Layout.fillWidth: true }
                             Btn { label: "Forget"; implicitHeight: 26; onClicked: root.run(["graphite-agent", "forget", String(modelData.id)]) } } } }
                 RowLayout { spacing: 8
                     Btn { label: "Export…"; onClicked: root.run(["graphite-agent", "export", "~/graphite-agent-export.json"]) }
@@ -268,26 +290,28 @@ ShellRoot {
             }
 
             ColumnLayout { spacing: 8   // History: changes (with Undo), then questions (30 days)
-                Rectangle { Layout.fillWidth: true; Layout.preferredHeight: 170; radius: 8; color: Colors.surface; clip: true
-                    Text { visible: root.acts.length === 0; anchors.centerIn: parent; color: Colors.muted; font.pixelSize: 13
+                Rectangle { Layout.fillWidth: true; Layout.preferredHeight: 170; radius: 12; color: Colors.surface; clip: true
+                    border.color: Colors.overlay; border.width: 1
+                    Text { visible: root.acts.length === 0; anchors.centerIn: parent; color: Colors.muted; font.family: root.uiFont; font.pixelSize: 13
                         text: "No changes yet. Changes the assistant proposes appear here." }
                     ListView { id: al; anchors { fill: parent; margins: 10 } clip: true; spacing: 6; model: root.acts
                         delegate: RowLayout { width: al.width; spacing: 8
-                            Text { text: modelData.state.replace("_", " "); font.pixelSize: 12; Layout.preferredWidth: 110
+                            Text { text: modelData.state.replace("_", " "); font.family: root.uiFont; font.pixelSize: 12; Layout.preferredWidth: 110
                                 color: modelData.state === "done" ? Colors.accent : (modelData.state.indexOf("fail") >= 0 ? Colors.red : Colors.muted) }
-                            Text { text: modelData.summary + (modelData.error ? " — " + modelData.error : ""); color: Colors.foreground; font.pixelSize: 13
+                            Text { text: modelData.summary + (modelData.error ? " — " + modelData.error : ""); color: Colors.foreground; font.family: root.uiFont; font.pixelSize: 13
                                 elide: Text.ElideRight; textFormat: Text.PlainText; Layout.fillWidth: true }
                             Btn { label: "Undo"; implicitHeight: 26; visible: modelData.undoable; onClicked: root.decide("undo", modelData.id) } } } }
-                Rectangle { Layout.fillWidth: true; Layout.fillHeight: true; radius: 8; color: Colors.surface; clip: true
-                    Text { visible: root.historyList.length === 0; anchors.centerIn: parent; color: Colors.muted; font.pixelSize: 13
+                Rectangle { Layout.fillWidth: true; Layout.fillHeight: true; radius: 12; color: Colors.surface; clip: true
+                    border.color: Colors.overlay; border.width: 1
+                    Text { visible: root.historyList.length === 0; anchors.centerIn: parent; color: Colors.muted; font.family: root.uiFont; font.pixelSize: 13
                         text: root.st.history === "off" ? "History is off." : "No questions yet." }
                     ListView { id: hl; anchors { fill: parent; margins: 10 } clip: true; spacing: 6; model: root.historyList
                         delegate: RowLayout { width: hl.width; spacing: 8
-                            Text { text: modelData.cloud ? "☁" : ""; color: root.amber; font.pixelSize: 12; Layout.preferredWidth: 14 }
-                            Text { text: modelData.state; font.pixelSize: 12; Layout.preferredWidth: 80
+                            Text { text: modelData.cloud ? "☁" : ""; color: root.amber; font.family: root.uiFont; font.pixelSize: 12; Layout.preferredWidth: 14 }
+                            Text { text: modelData.state; font.family: root.uiFont; font.pixelSize: 12; Layout.preferredWidth: 80
                                 color: modelData.state === "done" ? Colors.accent : Colors.muted }
-                            Text { text: modelData.question || "(not kept)"; color: Colors.foreground; font.pixelSize: 13; elide: Text.ElideRight; textFormat: Text.PlainText; Layout.fillWidth: true }
-                            Text { text: (modelData.agents || []).map(a => root.agentNames[a] || a).join(" → "); color: Colors.muted; font.pixelSize: 11 } } } }
+                            Text { text: modelData.question || "(not kept)"; color: Colors.foreground; font.family: root.uiFont; font.pixelSize: 13; elide: Text.ElideRight; textFormat: Text.PlainText; Layout.fillWidth: true }
+                            Text { text: (modelData.agents || []).map(a => root.agentNames[a] || a).join(" → "); color: Colors.muted; font.family: root.uiFont; font.pixelSize: 11 } } } }
                 RowLayout { spacing: 8
                     Btn { label: root.st.history === "off" ? "Keep history: off" : "Keep history: on"
                         onClicked: root.run(["graphite-agent", "history", root.st.history === "off" ? "on" : "off"]) }
@@ -297,16 +321,18 @@ ShellRoot {
             }
 
             ColumnLayout { spacing: 10   // Grok: optional cloud tier, your own xAI key, off by default
-                Text { Layout.fillWidth: true; wrapMode: Text.Wrap; color: Colors.foreground; font.pixelSize: 13; textFormat: Text.PlainText
+                Text { Layout.fillWidth: true; wrapMode: Text.Wrap; color: Colors.foreground; font.family: root.uiFont; font.pixelSize: 13; textFormat: Text.PlainText
                     text: "Optional: answer with xAI's Grok in the cloud, using your own xAI API key (billed to your xAI account). Off by default. "
                         + "What is sent: your question, the assistant's instructions and the results of the system tools it calls (version, memory, disk, network, battery, updates). "
                         + "Notes and config-file contents stay on this computer unless you allow them below; history is never sent. "
                         + "Approvals and undo work the same. If the cloud fails, you're offline or the daily limit is reached, the local model answers." }
-                Rectangle { Layout.fillWidth: true; implicitHeight: 38; radius: 8; color: Colors.surface; border.color: Colors.overlay; border.width: 1
-                    TextInput { id: keyIn; anchors { fill: parent; leftMargin: 12; rightMargin: 12 } verticalAlignment: TextInput.AlignVCenter
-                        color: Colors.foreground; font.pixelSize: 14; clip: true; echoMode: TextInput.Password; maximumLength: 256
+                Rectangle { Layout.fillWidth: true; implicitHeight: 42; radius: height / 2; color: Colors.surface
+                    border.color: keyIn.activeFocus ? Colors.accent : Colors.overlay; border.width: 1
+                    Behavior on border.color { ColorAnimation { duration: 120 } }
+                    TextInput { id: keyIn; anchors { fill: parent; leftMargin: 18; rightMargin: 18 } verticalAlignment: TextInput.AlignVCenter
+                        color: Colors.foreground; font.family: root.uiFont; font.pixelSize: 14; clip: true; echoMode: TextInput.Password; maximumLength: 256
                         onAccepted: if (text.trim().length && !keyP.running) keyP.running = true
-                        Text { visible: !keyIn.text.length; anchors.verticalCenter: parent.verticalCenter; color: Colors.muted; font.pixelSize: 14
+                        Text { visible: !keyIn.text.length; anchors.verticalCenter: parent.verticalCenter; color: Colors.muted; font.family: root.uiFont; font.pixelSize: 14
                             text: root.cl.key && root.cl.key !== "none" ? "Key saved (" + root.cl.key + "). Paste a new one to replace it" : "Paste your xAI API key (Enter to save)" } } }
                 RowLayout { spacing: 8
                     Btn { label: "Save key"; onClicked: if (keyIn.text.trim().length && !keyP.running) keyP.running = true }
@@ -316,7 +342,7 @@ ShellRoot {
                 RowLayout { spacing: 8
                     Btn { label: root.cl.share_notes ? "Send notes: on" : "Send notes: off"; onClicked: root.run(["graphite-agent", "cloud", "share-notes", root.cl.share_notes ? "off" : "on"]) }
                     Btn { label: root.cl.share_files ? "Send config files: on" : "Send config files: off"; onClicked: root.run(["graphite-agent", "cloud", "share-files", root.cl.share_files ? "off" : "on"]) } }
-                Text { Layout.fillWidth: true; wrapMode: Text.Wrap; color: Colors.muted; font.pixelSize: 12
+                Text { Layout.fillWidth: true; wrapMode: Text.Wrap; color: Colors.muted; font.family: root.uiFont; font.pixelSize: 12
                     text: "Model " + (root.cl.model || "") + " at " + (root.cl.endpoint || "") + " · " + (root.cl.used_today || 0) + " of " + (root.cl.cap || 0) + " cloud requests used today (a question uses 1-4). "
                         + "Change with: graphite-agent cloud model NAME, cloud cap N." }
                 Item { Layout.fillHeight: true }
@@ -331,7 +357,7 @@ ShellRoot {
                       onClicked: root.speaking ? root.shutUp() : root.say(root.answer) }
                 Btn { label: "Unload model"; visible: !!root.st.model && root.st.server !== "down"; onClicked: { root.stop(); unloadP.running = true; } }
                 Btn { label: "Set up model…"; visible: root.st.model === false; onClicked: if (!setupP.running) setupP.running = true }
-                Text { text: root.note; color: Colors.muted; font.pixelSize: 12; elide: Text.ElideRight; Layout.fillWidth: true }
+                Text { text: root.note; color: Colors.muted; font.family: root.uiFont; font.pixelSize: 12; elide: Text.ElideRight; Layout.fillWidth: true }
             }
         }
     }
