@@ -15,7 +15,9 @@ help() {
 Graphite command center ($(cat "$GRAPHITE_PATH/VERSION" 2>/dev/null || echo dev))
 
 Usage: graphite <command> [args]
-  update [--yes] [--no-news]  Arch news check -> pacman -Syu -> migrations -> pacnew report
+  update [--yes] [--no-news] [--allow-no-snapshot]
+                             Arch news check -> snapshot -> pacman -Syu -> migrations -> pacnew report
+                             (stops if the pre-update snapshot fails; --allow-no-snapshot overrides)
   repo                        [graphite] repo status: servers, signature policy, trusted keys
   migrate [--pending]         run (or list) pending migrations for this user
   bar [status|quickshell|waybar]  which bar runs: Quickshell (default) or Waybar (opt-out)
@@ -86,10 +88,41 @@ unhold_hypr() {   # drop the TEMPORARY IgnorePkg hold the 0.56-era installer wro
   sudo sed -i -E '/^IgnorePkg   = hyprland hyprutils hyprlang /d' /etc/pacman.conf
 }
 
+# Explicit, labelled pre-update snapshot (snap-pac's pre/post pair is per transaction; this
+# one marks the whole `graphite update` and is what docs/recovery.md points to).
+# Without Snapper's root config (non-Btrfs installs) there is nothing to take: say so and go on.
+# With it, a failed snapshot STOPS the update before pacman runs (no undo point), unless the
+# caller passed --allow-no-snapshot. (GRAPHITE_SNAPPER_CONFIG only redirects the config check in tests.)
+pre_update_snapshot() {
+  local allow=$1 snapn errf reason
+  if ! command -v snapper >/dev/null || [[ ! -e ${GRAPHITE_SNAPPER_CONFIG:-/etc/snapper/configs/root} ]]; then
+    echo "--- no pre-update snapshot: Snapper has no root config on this system (Btrfs layout only); updating without an undo point"
+    return 0
+  fi
+  errf=$(mktemp)
+  if snapn=$(sudo snapper -c root create -c number -p -d "graphite update $(date +%F_%H:%M)" 2>"$errf") && [[ $snapn =~ ^[0-9]+$ ]]; then
+    rm -f "$errf"
+    echo "--- pre-update snapshot: #$snapn (undo with: graphite rollback $snapn)"
+    return 0
+  fi
+  reason=$(tail -n 1 "$errf" 2>/dev/null); rm -f "$errf"
+  echo "graphite update: the pre-update snapshot FAILED${reason:+: $reason}" >&2
+  if ((allow)); then
+    echo "--- WARNING: --allow-no-snapshot given: updating WITHOUT an undo point" >&2
+    return 0
+  fi
+  {
+    echo "Nothing was changed: without a snapshot 'graphite rollback' could not undo this update."
+    echo "Check: sudo snapper -c root list   and   graphite doctor   (also free disk space on /)."
+    echo "To update anyway, run: graphite update --allow-no-snapshot"
+  } >&2
+  exit 1
+}
+
 update() {
-  local yes=0 news=1
+  local yes=0 news=1 allow_no_snap=0
   while (($#)); do
-    case $1 in --yes|-y) yes=1 ;; --no-news) news=0 ;; *) echo "unknown option $1" >&2; exit 1 ;; esac
+    case $1 in --yes|-y) yes=1 ;; --no-news) news=0 ;; --allow-no-snapshot) allow_no_snap=1 ;; *) echo "unknown option $1" >&2; exit 1 ;; esac
     shift
   done
   mkdir -p "$STATE_DIR"
@@ -97,13 +130,7 @@ update() {
   ((news)) && news_check "$yes"
   # Graphite's own code arrives as the graphite-config package from [graphite];
   # there is no separate code channel: pacman is the only updater.
-  # explicit, labelled pre-update snapshot (snap-pac's pre/post pair is per transaction;
-  # this one marks the whole `graphite update` and is what docs/recovery.md points to)
-  if command -v snapper >/dev/null && sudo snapper -c root list >/dev/null 2>&1; then
-    local snapn
-    snapn=$(sudo snapper -c root create -c number -p -d "graphite update $(date +%F_%H:%M)" 2>/dev/null) &&
-      echo "--- pre-update snapshot: #$snapn (undo with: graphite rollback $snapn)"
-  fi
+  pre_update_snapshot "$allow_no_snap"
   # Graphite <= 0.3.0-25 held the Hyprland 0.56 stack (hyprland.conf); the Lua port lifts it
   unhold_hypr
   local pacargs=(-Syu)

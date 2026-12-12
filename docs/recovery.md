@@ -6,7 +6,7 @@ Snapper takes snapshots of `/`, and grub-btrfs adds them to the boot menu. `/hom
 ## When are snapshots taken
 | When | Type | Description |
 |---|---|---|
-| `graphite update` starts | pre | `graphite update YYYY-MM-DD_HH:MM` (printed as `pre-update snapshot: #N`) |
+| `graphite update` starts | pre | `graphite update YYYY-MM-DD_HH:MM` (printed as `pre-update snapshot: #N`). If it cannot be taken the update stops; `graphite update --allow-no-snapshot` overrides |
 | every pacman transaction (snap-pac) | pre/post pair | the pacman command line |
 | `graphite rollback N` | single | `before rollback to N` |
 | timeline (if snapper-timeline.timer is enabled) | single | hourly/daily, cleaned by snapper-cleanup |
