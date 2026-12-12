@@ -165,16 +165,24 @@ check "launcher commands (>lock)" '[ "$(lq ">lock")" = "cmd: Lock screen" ]'
 check "launcher runs shell commands (>echo hi)" '[ "$(lq ">echo hi")" = "cmd: Run: echo hi" ]'
 check "launcher lists themes" '[ "$(lq "theme: nord")" = "cmd: Theme: graphite-nord" ]'
 # under TCG a dispatch (or the first map) can be lost: retry the open up to 3 times, and
-# require the layer to stay mapped across two reads
-lopen() { timeout 10 graphite-hypr-dispatch exec "graphite-launcher open >/tmp/gl.log 2>&1" >/dev/null 2>&1
+# require the layer to stay mapped across two reads. Each attempt records whether Hyprland
+# actually ran the dispatched command (/tmp/gl.log appears, with graphite-launcher's exit code),
+# so a lost dispatch (VM timing) is told apart from a launcher that ran but did not open (a bug).
+# SMOKE-LAUNCHER-BEGIN
+lopen() { rm -f /tmp/gl.log
+  timeout 10 graphite-hypr-dispatch exec "graphite-launcher open >/tmp/gl.log 2>&1; echo rc=\$? >>/tmp/gl.log" >/dev/null 2>&1
   for _ in $(seq 30); do lmapped && sleep 2 && lmapped && return 0; sleep 3; done; return 1; }
+lfail_delivered=0
 for a in 1 2 3; do lopen && break
-  echo "SMOKE: diag launcher open attempt $a: isOpen=$(timeout 5 qs ipc -c graphite-bar call launcher isOpen 2>&1) layers=$(hlayers | grep -o 'namespace: [a-z-]*' | tr '\n' ' ')"
+  if [ -e /tmp/gl.log ]; then lfail_delivered=$((lfail_delivered+1)); ldel="ran ($(tr '\n' ' ' </tmp/gl.log | cut -c1-120))"; else ldel="never ran (dispatch lost)"; fi
+  echo "SMOKE: diag launcher open attempt $a: command $ldel isOpen=$(timeout 5 qs ipc -c graphite-bar call launcher isOpen 2>&1) layers=$(hlayers | grep -o 'namespace: [a-z-]*' | tr '\n' ' ')"
   timeout 25 graphite-launcher close >/dev/null 2>&1; sleep 3; done
+# SMOKE-LAUNCHER-END
 timeout 5 qs ipc -c graphite-bar call launcher query "" >/dev/null 2>&1   # show the app list in the shot
 echo "SMOKE: SHOT launcher"; sleep 8
 check "launcher opens (layer graphite-launcher mapped)" 'lmapped'
-check "launcher opened on the first try (attempts: $a)" '[ "$a" = 1 ]'
+[ "$a" != 1 ] && [ "$lfail_delivered" = 0 ] && echo "SMOKE: note launcher needed $a attempts, but every failed attempt was a dispatch Hyprland never ran (VM timing, not the launcher)"
+check "launcher opened every time its command ran (attempts: $a, ran-but-not-opened: $lfail_delivered)" '[ "$lfail_delivered" = 0 ]'
 lmapped || echo "SMOKE: diag launcher open: isOpen=$(timeout 5 qs ipc -c graphite-bar call launcher isOpen 2>&1) gl.log=$(tr '\n' '|' </tmp/gl.log 2>/dev/null | cut -c1-200) layers: $(timeout 10 hyprctl layers 2>&1 | grep -o 'namespace: [a-z-]*' | tr '\n' ' ') qslog: $(grep -a -i 'launcher\|error' "$qslog" 2>/dev/null | tail -5 | tr '\n' '|' | cut -c1-400)"
 timeout 25 graphite-launcher close >/dev/null 2>&1; for _ in $(seq 10); do lgone && break; sleep 3; done
 check "launcher closes" 'lgone'
