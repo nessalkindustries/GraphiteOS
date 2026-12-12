@@ -85,6 +85,7 @@ tests/harness-check.sh          # argument parsing, check groups, package-inject
 tests/agent-check.sh            # graphite-agent unit tests
 tests/repo-sync-pair-check.sh   # [graphite] db+sig pair / mixed-pair workaround
 tests/publish-check.sh          # publish / promote / record-tested against a local dir (no R2, no VM)
+tests/live-iso-check.sh         # live ISO lockdown: SSH/docker off, no empty/root password login, sudo scope
 ```
 
 ## Other flags

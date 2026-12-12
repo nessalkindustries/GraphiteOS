@@ -1,1 +1,6 @@
+# Live ISO ONLY (the installed system ships 10-graphite-wheel, which asks for a password).
+# The live "graphite" user has an empty password, so a password prompt would add no
+# protection locally, and the live session's non-interactive callers need `sudo -n`
+# (graphite-installer start, "graphite apps install" from the GUI). SSH is off by default.
+# tests/live-iso-check.sh pins this to the wheel group.
 %wheel ALL=(ALL:ALL) NOPASSWD: ALL
