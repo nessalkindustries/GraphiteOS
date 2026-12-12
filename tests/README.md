@@ -92,6 +92,7 @@ tests/iso-sign-check.sh         # ISO checksum signing + verification with throw
 tests/chroot-build-check.sh      # real makepkg build in an Arch chroot (integration part runs only if the chroot exists)
 tests/agent-helper-check.sh     # agent helper: protected + official-repo checks on dependencies, reinstall and remove (stubbed pacman)
 tests/doctor-check.sh            # graphite doctor signature / disk / NVIDIA / sshd / sudo-password / agent-polkit checks (stubbed system)
+tests/selftest-nounset-check.sh # selftest common_checks runs under set -u; remote_update_checks only after pre is set
 tests/selftest-remote-check.sh   # selftest remote-update checks: nothing newer = skip, newer must be pulled (stubbed pacman)
 tests/gpu-check.sh               # NVIDIA driver choice by GPU generation, per-kernel plan, installer guard (lspci fixtures, no GPU)
 tests/publish-check.sh          # publish / promote / record-tested against a local dir (no R2, no VM)
