@@ -43,6 +43,21 @@ net_ok() {
   return 1
 }
 # retry a network-bound command (mirrors and the archive have transient 5xx/timeouts)
+# Signature policy for a local [graphite] repo (same rule as graphite/install/helpers.sh;
+# kept inline so --overlay-installer works on an ISO with an older /opt/graphite).
+# Signed (graphite.pub + graphite.fpr): "Required". Unsigned: only as an explicit developer
+# exception, the marker graphite.unsigned (tools/build-repo.sh writes it for TEST BUILDS) or
+# GRAPHITE_ALLOW_UNSIGNED_REPO=1; then "Optional TrustAll" with a warning. Otherwise refuse.
+repo_siglevel() {
+  local d=$1
+  if [[ -f $d/graphite.pub && -s $d/graphite.fpr ]]; then echo Required; return 0; fi
+  if [[ -f $d/graphite.unsigned || ${GRAPHITE_ALLOW_UNSIGNED_REPO:-0} == 1 ]]; then
+    echo "WARNING: the [graphite] repo at $d is UNSIGNED (developer test build): its packages are NOT verified" >&2
+    echo "Optional TrustAll"; return 0
+  fi
+  echo "error: the [graphite] repo at $d has no signing key (graphite.pub + graphite.fpr) and is not marked as an unsigned test build (graphite.unsigned); refusing to install unverified packages. For a developer build you made yourself: GRAPHITE_ALLOW_UNSIGNED_REPO=1 (docs/package-repo.md)" >&2
+  return 1
+}
 retry() { local n=1; until "$@"; do ((n >= 3)) && return 1; log "attempt $n failed: $*; retrying in $((n * 10))s"; sleep $((n * 10)); n=$((n + 1)); done; }
 
 while (($#)); do
@@ -70,6 +85,8 @@ done
 [[ $EUID -eq 0 ]] || exec sudo "$0" "${ORIG_ARGS[@]}"
 [[ -d /sys/firmware/efi ]] || die "UEFI boot required (boot the ISO in UEFI mode)"
 [[ $PROFILE == full || $PROFILE == desktop ]] || die "--profile must be full or desktop"
+# decided before anything touches the disk: an unsigned repo needs the explicit developer exception
+GRAPHITE_SIGLEVEL=$(repo_siglevel "$REPO_SRC") || exit 1
 
 ask() { local v; read -r -p "$1: " v; printf '%s' "$v"; }
 ask_secret() {
@@ -324,6 +341,11 @@ ACH=(arch-chroot); arch-chroot -h 2>&1 | grep -qE '^ +-r ' && ACH+=(-r)
 achroot() { "${ACH[@]}" "$@"; }
 target_dns
 sed -e "s#file://$REPO_SRC#file:///var/lib/graphite/repo#" -e '/^CacheServer/d' "$CONF" > "$MNT/etc/pacman.conf"
+if [[ $GRAPHITE_SIGLEVEL != Required ]]; then
+  # unsigned developer build: say so where people look (graphite doctor also fails on it)
+  log "WARNING: [graphite] stays UNSIGNED on the installed system (developer test build)"
+  sed -i 's|^\[graphite\]$|# DEV BUILD: [graphite] is an UNSIGNED developer repo; packages from it are not verified (docs/package-repo.md)\n&|' "$MNT/etc/pacman.conf"
+fi
 # signed [graphite] repo (build.sh with GRAPHITE_SIGN_KEY): trust only that key
 # in the target keyring and require valid package + database signatures
 if [[ -f $REPO_SRC/graphite.pub ]]; then

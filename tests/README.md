@@ -94,6 +94,7 @@ tests/selftest-remote-check.sh   # selftest remote-update checks: nothing newer 
 tests/gpu-check.sh               # NVIDIA driver choice by GPU generation, per-kernel plan, installer guard (lspci fixtures, no GPU)
 tests/publish-check.sh          # publish / promote / record-tested against a local dir (no R2, no VM)
 tests/live-iso-check.sh         # live ISO lockdown: SSH/docker off, no empty/root password login, sudo scope
+tests/siglevel-check.sh         # [graphite] repo: signed -> SigLevel Required; unsigned only with the explicit dev exception
 tests/finish-umount-check.sh    # installer last step: kills leftover chrooted helpers and retries umount instead of failing "target is busy"
 ```
 

@@ -25,6 +25,7 @@ done
 die() { echo "publish-repo: $*" >&2; exit 1; }
 case $CHANNEL in stable) SUB=repo/x86_64 ;; testing) SUB=repo/testing/x86_64 ;; *) die "--channel must be stable or testing" ;; esac
 command -v rclone >/dev/null || die "needs rclone"
+[[ ! -e $REPO/graphite.unsigned ]] || die "$REPO is marked as an UNSIGNED developer build (graphite.unsigned); never published"
 [[ -f $REPO/graphite.db && -f $REPO/graphite.db.sig && -f $REPO/graphite.pub ]] || die "$REPO is not a signed repo (build with GRAPHITE_SIGN_KEY)"
 for f in "$REPO"/*.pkg.tar.zst; do [[ -f $f.sig ]] || die "unsigned package $f"; done
 # verify everything against the exported key before anything leaves the machine
