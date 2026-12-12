@@ -238,6 +238,32 @@ check "graphite-agent voice: whisper model + whisper-cli + RHVoice, Super+Alt+A 
 check "graphite-agent say: RHVoice speaks offline (audio deleted afterwards)" '(timeout 30 graphite-agent say "Graphite voice check" && ! ls "$XDG_RUNTIME_DIR"/graphite-agent/*.wav >/dev/null 2>&1)'
 # agent stage 3: the privileged helper is installed behind its polkit action and refuses non-root callers
 check "graphite-agent helper + polkit action installed (auth_admin), helper refuses non-root" '(pkaction --action-id org.graphiteos.agent.packages --verbose | grep -q "implicit active:.*auth_admin$" && /usr/lib/graphite-agent/graphite-agent-helper install 1 cowsay | grep -q "must run as root" && timeout 20 graphite-agent actions >/dev/null)'
+# agent panel (restyled panel, PR #45): open/close with the same command the Super+Shift+A bind runs
+# (`graphite-agent open|close`); no synthetic key presses (wtype keys do not reach Hyprland binds in the VM)
+apanel() { timeout 15 hyprctl clients -j 2>/dev/null | python3 -c '
+import json, sys
+try: cs = json.load(sys.stdin)
+except Exception: sys.exit(1)
+for c in cs:
+    if c.get("title") == "Graphite Agent":
+        sys.exit(0 if c.get("floating") else 2)
+sys.exit(1)'; }
+apanel_centred() { python3 - <<'PY'
+import json, subprocess, sys
+def j(cmd): return json.loads(subprocess.run(cmd, capture_output=True, text=True, timeout=15).stdout)
+p = next(c for c in j(["hyprctl", "clients", "-j"]) if c.get("title") == "Graphite Agent")
+m = j(["hyprctl", "monitors", "-j"])[0]
+w, h = m["width"] / m.get("scale", 1), m["height"] / m.get("scale", 1)
+cx, cy = p["at"][0] + p["size"][0] / 2, p["at"][1] + p["size"][1] / 2
+print(f"SMOKE: diag panel at={p['at']} size={p['size']} monitor={w:.0f}x{h:.0f} centre-offset={cx - w / 2:.0f},{cy - h / 2:.0f}")
+sys.exit(0 if abs(cx - w / 2) < 80 and abs(cy - h / 2) < 80 else 1)
+PY
+}
+check "agent panel opens (graphite-agent open) as a floating window titled Graphite Agent" '(timeout 20 graphite-agent open; for _ in $(seq 30); do apanel >/dev/null 2>&1 && exit 0; sleep 2; done; exit 1)'
+sleep 5
+check "agent panel is centred on the monitor (within 80 px)" 'apanel_centred'
+check "agent panel closes (graphite-agent close)" '(timeout 20 graphite-agent close; for _ in $(seq 30); do apanel >/dev/null 2>&1 || exit 0; sleep 2; done; exit 1)'
+check "no Hyprland config errors" '[ -z "$(timeout 15 hyprctl configerrors 2>&1 | tr -d "[:space:]")" ] || timeout 15 hyprctl configerrors 2>&1 | grep -qi "no errors"'
 fi
 if smoke_want control; then
 # the VM has no sound card: give PipeWire a null sink so there is a default output to control
