@@ -35,3 +35,23 @@ it. The VM rerun for the #59/#60 umount fixes did **not** happen: after a box re
 Box suite caveats: tests/repo-sync-pair-check.sh needs podman/docker and tests/chroot-build-check.sh's
 package-content checks need host zstd; neither is on the box, so those two did not pass for environment
 reasons (same result on main before these PRs).
+
+### VM run 4, 2026-12-12: FAIL (hung, stopped; not a pass)
+
+ISO `graphite-2026.12.12-x86_64.iso` rebuilt from main 942ff15 in the Arch chroot (throwaway VM-test signing
+key, same as the earlier h2 ISO build), sha256 `35dd569a617115df2c306f86f61583b89a269aa043d17eb23583c9fbbfc1b1e8`,
+checksum file signature verifies. Kept in /workspace/h2-iso/isos/. QEMU quick run,
+`--overlay-installer --checks core,desktop,repo,update,agent,gpu,installer`. Logs: /workspace/h2-vm/run4.log and
+/workspace/h2-vm/harness-run4/ (install.log, boot-1.log, result.txt).
+
+| Part | Result |
+|---|---|
+| Live-ISO installer checks (NetworkManager, offline preflight, failure cleanup, reset) | PASS |
+| Install, including step 11/12 "Finishing" (the umount that failed in runs 1 and 2) | PASS: `GRAPHITE-INSTALL: OK`, no "target is busy" (#59/#60 fixes worked in this VM run) |
+| First boot, selftest core + repo checks | 37 ok, 0 FAIL, then the selftest crashed: `graphite-selftest: line 103: pre: unbound variable` |
+| update, desktop, agent, gpu smoke | did not run (selftest never reached ALL DONE) |
+
+Cause: PR #57 (8c57c5c) put `remote_update_checks "$pre"` inside `common_checks()`, but `pre` is only set
+later, so with `set -u` the selftest exits. The harness then waited for ALL DONE. boot-1.log had no new output
+after 08:31:11 and the disk had no writes after 09:18:48, so the run was stopped at 09:39 EST. No retry.
+The test script bug is not fixed yet.
