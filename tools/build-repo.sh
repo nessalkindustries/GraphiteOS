@@ -56,5 +56,8 @@ if [[ -n ${GRAPHITE_SIGN_KEY:-} ]]; then
   for f in db db.sig files files.sig; do [[ -L $REPO_OUT/graphite.$f ]] && cp --remove-destination "$(readlink -f "$REPO_OUT/graphite.$f")" "$REPO_OUT/graphite.$f" || true; done
 else
   repo-add -q "$REPO_OUT/graphite.db.tar.zst" "$REPO_OUT"/*.pkg.tar.zst
+  # explicit developer exception: installers refuse an unsigned repo without this marker
+  # (graphite-iso-install / install.sh then use SigLevel Optional TrustAll + a DEV BUILD warning)
+  echo "UNSIGNED developer test build (no GRAPHITE_SIGN_KEY); never publish or release this repo" > "$REPO_OUT/graphite.unsigned"
 fi
 ls -1 "$REPO_OUT"

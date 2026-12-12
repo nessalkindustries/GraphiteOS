@@ -13,8 +13,16 @@ Updates arrive through `graphite update` (pacman); there is no other update chan
 
 `build.sh` then builds the ISO with `SigLevel = Required` for `[graphite]`, and the
 installer imports `graphite.pub` into the new system's pacman keyring, locally signs
-exactly that key, and sets `SigLevel = Required`. Unsigned builds keep
-`SigLevel = Optional TrustAll` (local file repo).
+exactly that key, and sets `SigLevel = Required`.
+
+**Unsigned repos are refused by default.** `graphite-iso-install` and `install.sh` (preflight) only
+accept a local `[graphite]` repo without `graphite.pub` + `graphite.fpr` as an explicit developer
+exception: the marker file `graphite.unsigned` (written by `tools/build-repo.sh` for unsigned TEST
+BUILDS) or `GRAPHITE_ALLOW_UNSIGNED_REPO=1` in the environment. Then the repo gets
+`SigLevel = Optional TrustAll`, the installer prints a warning, the installed `/etc/pacman.conf` carries a
+`# DEV BUILD` comment above `[graphite]`, and `graphite doctor` fails its signature check.
+`tools/publish-repo.sh` refuses a repo with the marker. Official Arch repos always use the global
+`SigLevel = Required DatabaseOptional`. Test: `tests/siglevel-check.sh`.
 
 ```sh
 # one-time: a dedicated signing key (keep it offline, never commit it)
