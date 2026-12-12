@@ -49,7 +49,21 @@ if os.getuid() == 0 and "PKEXEC_UID" not in os.environ and os.environ.get("GRAPH
     SNAPPER = os.environ.get("GRAPHITE_HELPER_SNAPPER", "snapper").split()
     ROOT = os.environ.get("GRAPHITE_HELPER_ROOT", "/")
 
+OPLOG = {}      # what this run was asked to do (op, id, packages), for the journal record
+
+def journal(rec):
+    """One structured line per privileged operation in the system journal (root-written, so the
+    user's own agent can't edit it): journalctl -t graphite-agent-helper. Never fails the operation."""
+    try:
+        import syslog
+        syslog.openlog("graphite-agent-helper", 0, syslog.LOG_AUTHPRIV)
+        syslog.syslog(syslog.LOG_NOTICE if rec.get("ok") else syslog.LOG_WARNING,
+                      "GRAPHITE_OP " + json.dumps(rec, sort_keys=True, default=str)[:4000])
+    except Exception:       # noqa: BLE001 - logging must never change the result
+        pass
+
 def done(ok, **kw):
+    journal({"ok": ok, "uid": os.environ.get("PKEXEC_UID"), **OPLOG, **kw})
     print(json.dumps({"ok": ok, **kw}))
     sys.exit(0 if ok else 1)
 
@@ -114,6 +128,7 @@ def main(a):
     if len(a) < 3 or a[0] not in ("install", "remove", "uninstall", "reinstall") or not re.fullmatch(r"[0-9]{1,9}", a[1]):
         done(False, error="usage: install|remove|uninstall|reinstall ID PKG...")
     op, aid, rest = a[0], a[1], a[2:]
+    OPLOG.update(op=op, id=aid, args=[x[:64] for x in rest[:32]])
     deps = []
     if op == "reinstall":
         if len(rest) < 3 or rest[0] != "--deps":
