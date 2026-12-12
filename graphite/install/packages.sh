@@ -9,6 +9,8 @@ if ((PACKAGES)); then
   pkgs=(pipewire-jack graphite-config graphite-desktop graphite-agent graphite-agent-model graphite-agent-voice-model)
   [[ $PROFILE == full ]] && pkgs+=(graphite-gaming graphite-dev)
   ((NVIDIA)) && pkgs+=(graphite-nvidia)
+  # graphite-nvidia brings nvidia-open (kernel 'linux'); the installer also installs linux-lts, which needs its own prebuilt modules
+  ((NVIDIA)) && pacman -Qq linux-lts >/dev/null 2>&1 && pkgs+=(nvidia-open-lts)
   pacman -Syu --needed --noconfirm "${pkgs[@]}"
 else
   log "skipping packages"

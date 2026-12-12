@@ -68,7 +68,8 @@ case ${1:-} in
     tz=$(timedatectl show -p Timezone --value 2>/dev/null); echo "timezone=${tz:-UTC}"
     echo "keymap=$(localectl status 2>/dev/null | sed -n 's/.*VC Keymap: *//p' | grep -v n/a || echo us)"
     echo "locale=en_US.UTF-8"; echo "hostname=graphite"; echo "profile=full"
-    lspci -nn 2>/dev/null | grep -qiE '\[03(00|02)\].*\[10de:' && echo "nvidia=1" || echo "nvidia=0" ;;
+    # NVIDIA driver on only for Turing (GTX 16xx / RTX 20xx) or newer: the open modules do not support older cards
+    [[ $(graphite-gpu nvidia-support 2>/dev/null) == modern ]] && echo "nvidia=1" || echo "nvidia=0" ;;
   answers) umask 077; mkdir -p "$D"; grep -E '^(disk|user|password|luks|hostname|timezone|keymap|locale|profile|nvidia)=' > "$A"; chmod 600 "$A"; check ;;
   check) check ;;
   net) net ;;
