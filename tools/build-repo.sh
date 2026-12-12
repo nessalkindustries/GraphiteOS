@@ -28,7 +28,8 @@ if [[ $EUID -eq 0 ]]; then id builder >/dev/null 2>&1 || useradd -m builder; cho
 # GRAPHITE_PKGREL_BUMP=N: append .N to every pkgrel (test builds of a "newer" repo: tests/qemu-install.py)
 if [[ -n ${GRAPHITE_PKGREL_BUMP:-} ]]; then sed -i -E "s/^pkgrel=([0-9]+)$/pkgrel=\\1.$GRAPHITE_PKGREL_BUMP/" "$WORK"/graphite/pkgs/*/PKGBUILD; fi
 # GRAPHITE_PKGS="graphite-config ...": build only these packages (default: all; the keyring is added only for the default set)
-read -r -a pkgs <<<"${GRAPHITE_PKGS:-graphite-config graphite-meta graphite-themes graphite-agent graphite-agent-model graphite-agent-voice-model}"
+if [[ -n ${GRAPHITE_PKGS:-} ]]; then read -r -a pkgs <<<"$GRAPHITE_PKGS"
+else pkgs=(graphite-config graphite-meta graphite-themes graphite-agent graphite-agent-model graphite-agent-voice-model); fi
 if [[ -n ${GRAPHITE_SIGN_KEY:-} ]] && { [[ -z ${GRAPHITE_PKGS:-} ]] || [[ " ${GRAPHITE_PKGS} " == *" graphite-keyring "* ]]; }; then
   # graphite-keyring: the signing key + any extra public keys in keys/*.asc (rotation)
   KR="$WORK/keyring"; mkdir -p "$KR"
