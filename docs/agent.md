@@ -219,3 +219,12 @@ that graphite-llm is not running at login.
 ![Several agents](screenshots/agent-agents.png)
 ![Grok tier: an answer sent to the cloud (local mock)](screenshots/agent-grok-answer.png)
 ![Grok tab](screenshots/agent-grok.png)
+
+## Local model access (API key)
+
+llama-server only listens on 127.0.0.1:8081 and also requires an API key. Each time
+graphite-llm.service starts, graphite-agent serve writes a fresh random key to
+$XDG_RUNTIME_DIR/graphite-llm/key (file 0600, folder 0700) and passes it with --api-key-file, so
+the key is never on a command line. The agent sends it as a Bearer header. Other users and
+processes on the computer get HTTP 401. Only /health stays open (it shows nothing private).
+Test: tests/llm-auth-check.sh.

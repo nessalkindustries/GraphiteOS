@@ -118,13 +118,13 @@ grep -q '^ExecStart=/usr/bin/graphite-agent serve \$GRAPHITE_LLM_ARGS$' "$S" && 
 mkdir -p "$t/fake/bin" "$t/sys" "$t/home/.local/share/graphite-agent/models"
 printf '#!/bin/sh\necho "$@"\n' > "$t/fake/bin/llama-server"; chmod +x "$t/fake/bin/llama-server"
 m=$(sed -n 's/^MODEL_FILE = "\(.*\)"$/\1/p' "$A")
-srv() { HOME=$t/home PATH=$t/fake/bin:$PATH GRAPHITE_AGENT_SYSTEM_MODELS=$t/sys python3 "$A" serve "$@" 2>&1; }
+srv() { HOME=$t/home GRAPHITE_AGENT_LLM_KEY=$t/llmkey/key PATH=$t/fake/bin:$PATH GRAPHITE_AGENT_SYSTEM_MODELS=$t/sys python3 "$A" serve "$@" 2>&1; }
 [[ $(srv) == *"no model installed"* ]] && ok "serve refuses without a model" || bad "serve without model"
 : > "$t/home/.local/share/graphite-agent/models/$m"; [[ $(srv) == "-m $t/home/.local/share/graphite-agent/models/$m "* ]] && ok "serve falls back to ~/.local/share model" || bad "user fallback"
 : > "$t/sys/$m"; a=$(srv -t 4)
 [[ $a == "-m $t/sys/$m "* ]] && ok "serve prefers the graphite-agent-model system path" || bad "system path first: $a"
 [[ $a == *"--host 127.0.0.1 --port 8081 "* && $a != *0.0.0.0* ]] && ok "llama-server binds 127.0.0.1 only" || bad "host: $a"
-[[ $a == *"-c 4096 -np 1 --jinja --reasoning-budget 0 --no-webui --no-repack"* && $a == *" -t 4" ]] && ok "flags: 4K ctx, --jinja --reasoning-budget 0, --no-repack, extra args last" || bad "flags: $a"
+[[ $a == *"-c 4096 -np 1 --jinja --reasoning-budget 0 --no-webui --no-repack"* && $a == *" -t 4 --api-key-file $t/llmkey/key" ]] && ok "flags: 4K ctx, --jinja --reasoning-budget 0, --no-repack, extra args last" || bad "flags: $a"
 [[ $(grep -c "models/$m\$" "$S") == 2 ]] && ok "service conditions name the same model file (system | user)" || bad "service model path drift"
 [[ $(sed -n 's/^_gguf=//p' "$MP") == "$m" ]] && grep -q "$(sed -n 's/^MODEL_SHA256 = "\(.*\)"$/\1/p' "$A")" "$MP" \
   && grep -qF "$(sed -n 's/^             "\(7d[0-9a-f]*\)\/" + MODEL_FILE)$/\1/p' "$A")" "$MP" && ok "graphite-agent-model pins the same file, commit and sha256" || bad "model pin drift"

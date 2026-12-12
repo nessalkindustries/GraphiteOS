@@ -49,7 +49,7 @@ No shell, no file edits by the model.
 
 The model normally comes from the graphite-agent-model package (/usr/share/graphite-agent/models).
 """
-import glob, hashlib, http.client, json, os, platform, re, shutil, signal, socket, socketserver
+import glob, hashlib, http.client, json, os, platform, re, secrets, shutil, signal, socket, socketserver
 import sqlite3, ssl, struct, subprocess, sys, threading, time
 import urllib.error, urllib.parse, urllib.request
 
@@ -75,6 +75,43 @@ MODEL_PKG_DIRS = ["/opt/graphite-repo", "/var/lib/graphite/repo", "/var/cache/pa
 SERVER_ARGS = ["--host", "127.0.0.1", "--port", "8081", "-c", "4096", "-np", "1", "--jinja",
                "--reasoning-budget", "0", "--no-webui", "--no-repack", "--cache-ram", "512",
                "--sleep-idle-seconds", "900"]
+
+def llm_key_path():
+    """The local llama-server's API key: a random token in a 0700 dir only this user can read
+    ($XDG_RUNTIME_DIR/graphite-llm/key). 'serve' writes a fresh one and passes --api-key-file, so
+    other local users and processes can't use the model; this client sends it as a Bearer header."""
+    if os.environ.get("GRAPHITE_AGENT_LLM_KEY"):
+        return os.environ["GRAPHITE_AGENT_LLM_KEY"]
+    rt = os.environ.get("XDG_RUNTIME_DIR")
+    base = os.path.join(rt, "graphite-llm") if rt else os.path.expanduser("~/.local/state/graphite-llm")
+    return os.path.join(base, "key")
+
+def write_llm_key():
+    """A fresh key for a starting llama-server (0600 file, 0700 dir, written atomically)."""
+    path = llm_key_path()
+    d = os.path.dirname(path)
+    os.makedirs(d, mode=0o700, exist_ok=True)
+    if os.stat(d).st_uid != os.getuid():
+        sys.exit(f"graphite-agent: {d} isn't owned by this user; refusing to put the model key there")
+    os.chmod(d, 0o700)
+    tmp = f"{path}.{os.getpid()}.tmp"
+    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+    with os.fdopen(fd, "w") as f:
+        f.write(secrets.token_urlsafe(32) + "\n")
+    os.replace(tmp, path)
+    return path
+
+def llm_key():
+    """The key, if its file is ours and private; else None (an older server without a key)."""
+    path = llm_key_path()
+    try:
+        st = os.stat(path)
+        if st.st_uid != os.getuid() or st.st_mode & 0o077:
+            return None
+        with open(path) as f:
+            return f.read().strip() or None
+    except OSError:
+        return None
 
 def model_path():
     """The system model (package) first, then the per-user copy; None if neither exists."""
@@ -845,12 +882,18 @@ def stream_chat(messages, tools, out, ctx=None, extra=None, cloud=None):
         u = urllib.parse.urlsplit(LLM)
         conn = http.client.HTTPConnection(u.hostname, u.port or 80, timeout=max(1.0, min(300, ctx.left())))
         path = "/v1/chat/completions"
+        k = llm_key()
+        if k:
+            headers["Authorization"] = "Bearer " + k     # the local server's key (never logged)
     ctx.conn = conn
     content, calls, held, dropped, finished = [], {}, "", False, False
     try:
         conn.request("POST", path, json.dumps(body).encode(), headers)
         r = conn.getresponse()
         if r.status != 200:
+            if not cloud and r.status == 401:
+                raise OSError("the local model refused the request (its key changed); "
+                              "run: graphite-agent unload, then ask again")
             raise CloudError(r.status) if cloud else OSError(f"llama-server answered HTTP {r.status}")
         while True:
             if ctx.cancelled.is_set():
@@ -2198,7 +2241,8 @@ def serve(extra):
     m = model_path()
     if not m:
         sys.exit("graphite-agent: no model installed (sudo pacman -S graphite-agent-model)")
-    os.execvp("llama-server", ["llama-server", "-m", m] + SERVER_ARGS + extra)
+    key = write_llm_key()     # the key itself is never on a command line, only its file's path
+    os.execvp("llama-server", ["llama-server", "-m", m] + SERVER_ARGS + extra + ["--api-key-file", key])
 
 def _sha256(path):
     h = hashlib.sha256()

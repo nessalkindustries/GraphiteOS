@@ -4,6 +4,8 @@
 # 15 minutes idle. `graphite-agent serve` picks the model (graphite-agent-model's
 # /usr/share/graphite-agent/models first, then ~/.local/share/graphite-agent/models) and holds the
 # llama-server flags (127.0.0.1, -c 4096, --jinja --reasoning-budget 0, --no-repack).
+# It also requires an API key: a fresh random token per start in $XDG_RUNTIME_DIR/graphite-llm/key
+# (0600, dir 0700) passed with --api-key-file, so other local users/processes can't use the model.
 # Extra flags, e.g. GRAPHITE_LLM_ARGS="-t 4", go in ~/.config/graphite/agent.env.
 [Unit]
 Description=Graphite Agent local model (llama.cpp, 127.0.0.1:8081)
