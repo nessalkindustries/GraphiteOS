@@ -69,6 +69,11 @@ check "a multi-line SHA256SUMS (as the CI build writes) verifies" '[ $RC = 0 ] &
 check "build.sh signs the checksum file only when GRAPHITE_SIGN_KEY is set" 'grep -q -A3 "if \[ -n \"\$GRAPHITE_SIGN_KEY\" \]; then" "$R/build.sh" && grep -q "tools/sign-checksums.sh \"\$OUT/" "$R/build.sh"'
 check "build.sh and the tools pass bash -n" 'bash -n "$R/build.sh" && bash -n "$R/tools/sign-checksums.sh" && bash -n "$R/tools/verify-iso.sh"'
 check "docs state the release fingerprint, matching verify-iso.sh" 'grep -q "ABF3 C3CE 7BF9 1BD3 3A68  DF00 B636 FD2E E2B1 C39E" "$R/docs/verify-iso.md" && grep -q "^EXPECT=ABF3C3CE7BF91BD33A68DF00B636FD2EE2B1C39E" "$R/tools/verify-iso.sh"'
+OUT=$(cd "$T" && env -u GRAPHITE_SIGN_KEY bash "$R/build.sh" --release 2>&1); RC=$?
+check "build.sh --release refuses an unsigned build (no GRAPHITE_SIGN_KEY) before doing any work" '[ $RC = 1 ] && grep -q "refusing an unsigned build" <<<"$OUT"'
+OUT=$(cd "$T" && GRAPHITE_SIGN_KEY=$K1 GRAPHITE_SNAPSHOT=live bash "$R/build.sh" --release 2>&1); RC=$?
+check "build.sh --release refuses an unpinned (live mirror) package snapshot even when signing" '[ $RC = 1 ] && grep -q "refusing GRAPHITE_SNAPSHOT=live" <<<"$OUT"'
+check "a plain unsigned build prints the TEST BUILD note, and docs mention --release" 'grep -q "unsigned TEST BUILD" "$R/build.sh" && grep -q -- "--release" "$R/docs/verify-iso.md"'
 W=$R/.github/workflows/build-iso.yml
 check "build-iso.yml is still manual-only (workflow_dispatch) with no secrets" 'grep -q "^  workflow_dispatch:" "$W" && ! grep -qE "^  (push|pull_request|schedule):" "$W" && ! grep -q "secrets\." "$W"'
 check "no private key material or key files are committed" '! git -C "$R" ls-files | grep -E "(secring|\.key$|private)" | grep -q .'
