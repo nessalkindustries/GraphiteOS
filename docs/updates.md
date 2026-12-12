@@ -14,6 +14,9 @@
   `sudo snapper -c root list`, free disk space) or run `graphite update --allow-no-snapshot` to update anyway
   (loud warning, no undo point). Systems with no Snapper root config (non-Btrfs installs) print a notice and
   update normally. `tests/update-snapshot-check.sh` pins this (no VM).
+- After `snapper create` reports a number, `graphite update` checks that the snapshot is really in
+  `snapper -c root list` before pacman runs. If it isn't (or the list fails), the update stops the same
+  way; `--allow-no-snapshot` still overrides.
 
 ## What a test run does and does not tell you
 | Profile (tests/README.md) | Covers | Does not cover |

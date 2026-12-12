@@ -103,10 +103,14 @@ pre_update_snapshot() {
   fi
   errf=$(mktemp)
   if snapn=$(sudo snapper -c root create -c number -p -d "graphite update $(date +%F_%H:%M)" 2>"$errf") && [[ $snapn =~ ^[0-9]+$ ]]; then
-    rm -f "$errf"
-    PRE_SNAP=$snapn
-    echo "--- pre-update snapshot: #$snapn (undo with: graphite rollback $snapn)"
-    return 0
+    # don't trust the number alone: the snapshot must really be in snapper's list
+    if sudo snapper -c root --csvout list --columns number 2>>"$errf" | tr -d ' ' | grep -qx -- "$snapn"; then
+      rm -f "$errf"
+      PRE_SNAP=$snapn
+      echo "--- pre-update snapshot: #$snapn verified (undo with: graphite rollback $snapn)"
+      return 0
+    fi
+    echo "snapshot #$snapn was reported but is not in 'snapper -c root list'" >> "$errf"
   fi
   reason=$(tail -n 1 "$errf" 2>/dev/null); rm -f "$errf"
   echo "graphite update: the pre-update snapshot FAILED${reason:+: $reason}" >&2
