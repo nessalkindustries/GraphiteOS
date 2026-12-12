@@ -28,6 +28,10 @@ Rebuild with the values from `build-info.txt` and compare the `.sha256`. If they
 RAM (it was OOM-killed on a 16 GB box); the cheaper way is to extract both ISOs with `bsdtar`, unpack
 `airootfs.sfs` with `unsquashfs`, compare `sha256sum` lists of the trees, then run diffoscope only on
 the files that differ.
+`tools/compare-isos.sh A.iso B.iso` does exactly that on the box: it extracts both ISOs, unpacks
+`airootfs.sfs`, compares path, type, mode, size and sha256 of every file (not mtimes), lists what is
+only in one build or changed, and diffs `build-packages.txt` / `build-info.txt` when they sit next to
+the ISOs. Exit 0 = same contents, 1 = different. `--trees DIR_A DIR_B` compares extracted trees.
 
 ## Double-build result (base-2, 2026-10-24)
 Two builds of the same commit (c869656), same pins (`GRAPHITE_SNAPSHOT=2026/10/23`, pinned image
