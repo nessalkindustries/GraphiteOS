@@ -7,11 +7,12 @@ install itself uses the archive day shown.
 | Date | Commit | Profile | Checks | ISO | ISO archive day | Live Arch update tested | Note |
 |---|---|---|---|---|---|---|---|
 | 2026-11-13 | af42444 | desktop | all | graphite-2026.11.13-x86_64.iso | 2026/11/06 | yes | release run, smoke 120/0; seeded from the release record, not by the script |
+| 2026-12-12 | f6cbf21 | quick (QEMU VM) | core,desktop,repo,update,agent,gpu,installer | graphite-2026.12.12-x86_64.iso | 2026/11/06 | no (update ran against the harness test repo, not live Arch mirrors) | VM run 6, milestone 3; selftest 44 ok, smoke 65 ok, 0 failures; virtual GPU only, no physical hardware |
 
 ## Not a pass: runs since the last row above (hardening milestone, 2026-12-12)
 
 These did **not** pass. They are listed so nothing above is read as covering them. Nothing here is
-a tested release; the 2026-11-13 row is still the last passing run.
+a tested release; the failed runs below come before VM run 6 (PASS, in the table above).
 
 | Date | Commit | What ran | Result |
 |---|---|---|---|
@@ -76,3 +77,36 @@ Logs: /workspace/h2-vm/run5.log and /workspace/h2-vm/harness-run5/.
 | Overall | `RESULT: FAIL (all-done=True, failures=1)` |
 
 Selftest: 44 ok. Smoke: 64 ok, 1 FAIL. No hang. No retry.
+
+### VM run 6, 2026-12-12: PASS (milestone 3)
+
+ISO `graphite-2026.12.12-x86_64.iso` rebuilt from main f6cbf21 (after the milestone 3 PRs #71-#85) in the Arch
+chroot (throwaway VM-test signing key), sha256 `6bd2bc6bc5bdab111c2bb57a267d3597dc6b9bfe24d355f4952fa3ba7928a008`.
+Kept in /workspace/h2-iso/isos-final/. QEMU quick run,
+`--overlay-installer --checks core,desktop,repo,update,agent,gpu,installer`, 12:20-13:32 EST. One run, no retry.
+Logs: /workspace/h2-vm/run6.log and /workspace/h2-vm/harness-run6/ (install.log, boot-1.log, boot-shot.log,
+result.txt, screenshots). The VM disk was deleted after the run.
+
+| Part | Result |
+|---|---|
+| installer (live checks: NetworkManager, offline preflight, failure cleanup, reset) | PASS |
+| Install, including step 11/12 "Finishing" (umount) | PASS: `GRAPHITE-INSTALL: OK` in 2263 s, no "target is busy" |
+| core + repo (selftest) | PASS |
+| update | PASS: `graphite update` ok, pulled graphite-config 0.3.0-36 -> 0.3.0-36.1 from the remote test repo, keyring at the remote version, `pacman -Syu` ok, labelled pre-update snapshot |
+| desktop (Hyprland, first boot, bar, terminal, fetch, network, GL, launcher, notifications) | PASS: "launcher opened every time its command ran (attempts: 1, ran-but-not-opened: 0)" (the run 5 launcher failure did not recur) |
+| agent | PASS |
+| gpu | PASS (virtual GPU; NVIDIA plans checked from fixtures) |
+| installer GUI smoke | PASS |
+| Overall | `RESULT: PASS (all-done=True, failures=0)` |
+
+Selftest: 44 ok. Smoke: 65 ok. 0 FAIL. No hang.
+
+Note: the harness logged `screenshot convert failed: ... wt-final/out/graphite-installed-desktop.png` because
+its output folder `out/` did not exist; the final desktop frame was kept as harness-run6/installed.ppm and
+converted afterwards to harness-run6/graphite-installed-desktop.png. This did not affect any check.
+
+Scope: QEMU VM only. Nothing here covers physical hardware (real GPUs, firmware, Wi-Fi). The update ran
+against the harness test repo, not the live Arch mirrors, and the packages on the testing channel
+were not downloaded from the public testing server in this run: the VM used the harness repo
+(http://10.0.2.2:8813) and its repo-next. The installed versions were graphite-config 0.3.0-36.1 and
+graphite-agent 0.6.0-4.1 (the ISO build's pkgrel-bumped copies).
