@@ -1,0 +1,13 @@
+# Graphite live: fresh per-boot machine IDs that the ISO image no longer carries (removed at build
+# time by zzzz50-graphite-drop-random-ids.hook for reproducible builds): open-iscsi initiator name,
+# NVMe host ID/NQN, BrlAPI key. Only creates files that are missing.
+[Unit]
+Description=Graphite live: generate per-boot iSCSI/NVMe/BrlAPI IDs
+DefaultDependencies=no
+After=local-fs.target
+Before=sysinit.target iscsid.service brltty.service
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/bash -c 'umask 022; if [ ! -e /etc/iscsi/initiatorname.iscsi ] && command -v iscsi-iname >/dev/null; then mkdir -p /etc/iscsi; echo "InitiatorName=$(iscsi-iname)" > /etc/iscsi/initiatorname.iscsi; fi; mkdir -p /etc/nvme; [ -e /etc/nvme/hostid ] || cat /proc/sys/kernel/random/uuid > /etc/nvme/hostid; if [ ! -e /etc/nvme/hostnqn ]; then if command -v nvme >/dev/null; then nvme gen-hostnqn > /etc/nvme/hostnqn; else echo "nqn.2014-08.org.nvmexpress:uuid:$(cat /etc/nvme/hostid)" > /etc/nvme/hostnqn; fi; fi; if [ ! -e /etc/brlapi.key ] && command -v mcookie >/dev/null; then (umask 027; mcookie > /etc/brlapi.key); getent group brlapi >/dev/null && chgrp brlapi /etc/brlapi.key; fi; true'
+[Install]
+WantedBy=sysinit.target

@@ -1,0 +1,17 @@
+# remove from airootfs!
+# Reproducible + private live ISO (docs/reproducible-builds.md): package install hooks write random
+# per-machine IDs (brltty's brlapi.key, open-iscsi's initiator name, nvme-cli's hostid/hostnqn) and
+# ldconfig an inode/mtime cache into the image, so two builds differ and every live boot of one ISO
+# would share the same IDs. Drop them at build time; graphite-live-ids.service makes fresh ones at boot.
+# (Runs before zzzz99-remove-custom-hooks, which then deletes this hook from the image.)
+[Trigger]
+Operation = Install
+Operation = Upgrade
+Type = Package
+Target = *
+
+[Action]
+Description = Removing random per-machine IDs from the ISO image (regenerated at boot)...
+When = PostTransaction
+Depends = coreutils
+Exec = /usr/bin/rm -f /etc/brlapi.key /etc/iscsi/initiatorname.iscsi /etc/nvme/hostid /etc/nvme/hostnqn /var/cache/ldconfig/aux-cache
