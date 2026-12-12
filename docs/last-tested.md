@@ -22,3 +22,16 @@ Box-only checks (no VM) that ran and passed on the merged code: see the "Box-lev
 tests/README.md (including tests/finish-umount-check.sh, 15 checks). Packages graphite-config
 0.3.0-34 and graphite-agent 0.6.0-3 were built in an Arch chroot and published to the **testing**
 channel only; they have not been installed or booted anywhere yet.
+
+### Milestone 2 (trust and recovery), 2026-12-12, box-only
+
+PRs #62 (signature enforcement), #63 (doctor sudo/polkit checks), #64 (update preflight: pacman lock,
+free space), #65 (failed-update recovery guidance) and this pkgrel bump ran **box tests only**
+(tests/siglevel-check.sh, tests/doctor-check.sh, tests/update-preflight-check.sh,
+tests/update-recovery-check.sh plus the existing box suite). graphite-config 0.3.0-35 was built in the Arch
+chroot and published to the **testing** channel only. No VM run and no physical install has covered any of
+it. The VM rerun for the #59/#60 umount fixes did **not** happen: after a box restart the
+2026-12-12 test ISO and qemu were no longer on the box (and building a new ISO was out of scope).
+Box suite caveats: tests/repo-sync-pair-check.sh needs podman/docker and tests/chroot-build-check.sh's
+package-content checks need host zstd; neither is on the box, so those two did not pass for environment
+reasons (same result on main before these PRs).
