@@ -245,3 +245,11 @@ lift it. Test: `tests/agent-local-only-check.sh`.
 `graphite-agent model default` goes back to the pinned Qwen model. If the chosen file disappears, the
 agent falls back to the default. Nothing is downloaded; models are only switched, never fetched, and
 cloud models are a separate opt-in (`graphite-agent cloud`). Test: `tests/agent-model-check.sh`.
+
+## System operation log
+
+Every privileged operation the agent's helper runs (install, remove, uninstall, reinstall), and every
+refusal, is written as one JSON line to the system journal by the root helper itself, so the agent
+cannot edit it: `journalctl -t graphite-agent-helper` (lines start with `GRAPHITE_OP` and carry op,
+id, packages, ok, error or snapshot, and the requesting user's UID). The per-user task history stays
+in `graphite-agent audit`. Test: `tests/agent-oplog-check.sh`.
