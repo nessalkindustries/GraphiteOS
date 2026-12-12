@@ -94,6 +94,21 @@ INSTALL_LOG=${GRAPHITE_INSTALL_LOG:-/tmp/graphite-install.log}
 GRAPHITE_SIGLEVEL=$(repo_siglevel "$REPO_SRC") || exit 1
 
 ask() { local v; read -r -p "$1: " v; printf '%s' "$v"; }
+# What is on a disk, in words a person can check before it is erased: size, model, connection,
+# and every partition with its filesystem, label and size.
+disk_summary() {
+  local d=$1
+  printf 'Disk %s: %s
+' "$d" "$(lsblk -dno SIZE,MODEL,TRAN "$d" 2>/dev/null | tr -s ' ' | sed 's/^ //')"
+  lsblk -lnpo NAME,SIZE,FSTYPE,LABEL "$d" 2>/dev/null | tail -n +2 | awk '{printf "  partition %s  %s  %s %s\n", $1, $2, ($3==""?"(no filesystem)":$3), $4}'
+  lsblk -lnpo NAME "$d" 2>/dev/null | tail -n +2 | grep -q . || echo "  (no partitions)"
+}
+# The disk the live ISO itself was booted from (USB stick): never a valid target.
+boot_media_disk() {
+  local src
+  src=$(findmnt -no SOURCE ${GRAPHITE_BOOTMNT:-/run/archiso/bootmnt} 2>/dev/null) || return 0
+  [[ -n $src ]] && lsblk -no PKNAME "$src" 2>/dev/null | head -1 | sed 's|^|/dev/|'
+}
 ask_secret() {
   local a b
   while :; do
@@ -102,7 +117,11 @@ ask_secret() {
     echo "Empty or not matching, try again." >&2
   done
 }
-if [[ -z $DISK ]]; then lsblk -dpno NAME,SIZE,MODEL | grep -v -e loop -e sr; DISK=$(ask "Target disk (ERASED)"); fi
+if [[ -z $DISK ]]; then
+  echo "Disks (everything on the one you pick is erased):"
+  lsblk -dpno NAME,SIZE,MODEL,TRAN | grep -v -e loop -e sr -e zram
+  DISK=$(ask "Target disk, e.g. /dev/nvme0n1 (ERASED)")
+fi
 [[ -n $USERNAME ]] || USERNAME=$(ask "Username")
 [[ -n $PASSWORD ]] || PASSWORD=$(ask_secret "Password for $USERNAME")
 [[ -n $LUKS_PASS ]] || LUKS_PASS=$(ask_secret "Disk encryption passphrase (needed at every boot; write it down)")
@@ -121,9 +140,13 @@ if ((NVIDIA)) && command -v graphite-gpu >/dev/null; then
 fi
 step "Checking the internet connection ($NET_HOST)"
 net_ok || die "$NO_NET_MSG"
+bm=$(boot_media_disk)
+[[ -n $bm && $(readlink -f "$DISK") == "$(readlink -f "$bm")" ]] && die "$DISK is the drive this live system booted from; pick another disk"
+disk_summary "$DISK"
 if ((! YES)); then
-  read -r -p "ALL DATA ON $DISK WILL BE ERASED. Type 'yes' to continue: " c
-  [[ $c == yes ]] || die "aborted"
+  # name the disk, not just "yes": a typo'd or misremembered target can't be confirmed by habit
+  read -r -p "ALL DATA ON $DISK WILL BE ERASED. Type the disk name ($DISK) to continue: " c
+  [[ $c == "$DISK" ]] || die "aborted: you typed '$c', not $DISK; nothing was changed"
 fi
 
 # Processes that keep $MNT busy: chrooted into it, working directory on it, or any open file or
