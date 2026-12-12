@@ -13,7 +13,11 @@ w pacman-conf 'echo "${STUB_SIGLEVEL:-Required DatabaseOptional TrustedOnly}"'
 w df 'echo Avail; echo "${STUB_AVAIL:-50000000000}"'
 w graphite-gpu 'echo "${STUB_GPU:-none}"; [ "${STUB_GPU:-none}" = modern ]'
 w id 'echo wheel'
-D() { env -i PATH="$T/bin:/usr/bin:/bin" HOME="$T/home" "$@" bash "$R/graphite/bin/graphite" doctor 2>&1; }
+# sudo -k -n true: succeeds only when STUB_NOPASSWD=1 (never calls the real sudo)
+w sudo '[ "$1 $2 $3" = "-k -n true" ] && { [ "${STUB_NOPASSWD:-0}" = 1 ]; exit $?; }; exit 1'
+mkdir -p "$T/pol"; P=$R/graphite/agent/org.graphiteos.agent.policy
+cp "$P" "$T/pol/good.policy"; sed 's#<allow_active>auth_admin</allow_active>#<allow_active>yes</allow_active>#' "$P" > "$T/pol/yes.policy"
+D() { env -i PATH="$T/bin:/usr/bin:/bin" HOME="$T/home" GRAPHITE_LIVE_MARKER="$T/no-live" GRAPHITE_AGENT_POLICY="$T/pol/good.policy" "$@" bash "$R/graphite/bin/graphite" doctor 2>&1; }
 S="sudo xdg-desktop-portal-hyprland xdg-desktop-portal-gtk"
 O=$(D STUB_PKGS="$S"); check "healthy stubbed system: doctor prints the three new checks as ok" 'grep -q "ok    \[graphite\] repo requires package signatures" <<<"$O" && grep -q "ok    at least 2 GiB free" <<<"$O" && grep -q "ok    NVIDIA driver matches" <<<"$O"'
 O=$(D STUB_PKGS="$S" STUB_SIGLEVEL="Optional TrustAll"); check "[graphite] with SigLevel Optional TrustAll fails doctor" 'grep -q "FAIL  \[graphite\] repo requires" <<<"$O"'
@@ -24,4 +28,12 @@ O=$(D STUB_PKGS="$S" STUB_GPU=modern); check "Turing+ GPU without a driver gets 
 O=$(D STUB_PKGS="$S nvidia-open" STUB_GPU=modern); check "Turing+ GPU with nvidia-open: no note" '! grep -q "without the NVIDIA driver" <<<"$O"'
 O=$(D STUB_PKGS="$S" STUB_SSHD=1); check "running sshd is noted" 'grep -q "note  sshd is running" <<<"$O"'
 O=$(D STUB_PKGS="$S"); check "sshd off: no note" '! grep -q "sshd is running" <<<"$O"'
+# privilege checks (run as a normal user: sudoers files are unreadable, so ask sudo itself)
+if [ "$(id -u)" != 0 ]; then
+O=$(D STUB_PKGS="$S" STUB_NOPASSWD=1); check "a NOPASSWD sudo rule for the user fails doctor" 'grep -q "FAIL  sudo requires a password" <<<"$O"'
+O=$(D STUB_PKGS="$S"); check "sudo asking for a password passes" 'grep -q "ok    sudo requires a password" <<<"$O"'
+fi
+O=$(D STUB_PKGS="$S" STUB_NOPASSWD=1 GRAPHITE_LIVE_MARKER="$T"); check "live ISO: passwordless sudo is a note, not a failure" 'grep -q "note  live ISO: sudo is passwordless" <<<"$O" && ! grep -q "FAIL  sudo" <<<"$O"'
+O=$(D STUB_PKGS="$S"); check "agent polkit policy with auth_admin passes" 'grep -q "ok    Graphite Agent changes need your password" <<<"$O"'
+O=$(D STUB_PKGS="$S" GRAPHITE_AGENT_POLICY="$T/pol/yes.policy"); check "agent polkit policy weakened to yes fails doctor" 'grep -q "FAIL  Graphite Agent changes need your password" <<<"$O"'
 echo "doctor-check ok=$ok fails=$fails"; exit $((fails>0))

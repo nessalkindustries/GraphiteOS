@@ -89,7 +89,7 @@ tests/repo-sync-pair-check.sh   # [graphite] db+sig pair / mixed-pair workaround
 tests/iso-sign-check.sh         # ISO checksum signing + verification with throwaway keys (no VM, no real key)
 tests/chroot-build-check.sh      # real makepkg build in an Arch chroot (integration part runs only if the chroot exists)
 tests/agent-helper-check.sh     # agent helper: protected + official-repo checks on dependencies, reinstall and remove (stubbed pacman)
-tests/doctor-check.sh            # graphite doctor signature / disk / NVIDIA / sshd checks (stubbed system)
+tests/doctor-check.sh            # graphite doctor signature / disk / NVIDIA / sshd / sudo-password / agent-polkit checks (stubbed system)
 tests/selftest-remote-check.sh   # selftest remote-update checks: nothing newer = skip, newer must be pulled (stubbed pacman)
 tests/gpu-check.sh               # NVIDIA driver choice by GPU generation, per-kernel plan, installer guard (lspci fixtures, no GPU)
 tests/publish-check.sh          # publish / promote / record-tested against a local dir (no R2, no VM)
