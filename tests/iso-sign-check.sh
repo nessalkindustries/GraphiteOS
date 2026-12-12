@@ -37,7 +37,7 @@ OUT=$(V --key "$T/one.pub" --fpr "$K1" "$D/graphite-test-x86_64.iso.sha256" "$D/
 check "tampered ISO is rejected" '[ $RC != 0 ] && grep -q "does not match" <<<"$OUT" && ! grep -q "^VERIFIED" <<<"$OUT"'
 
 mk; GNUPGHOME=$T/g1 GRAPHITE_SIGN_KEY=$K1 bash "$R/tools/sign-checksums.sh" "$D/graphite-test-x86_64.iso.sha256" >/dev/null
-sed -i 's/^./0/' "$D/graphite-test-x86_64.iso.sha256"
+sed -i 's/^./X/' "$D/graphite-test-x86_64.iso.sha256"
 OUT=$(V --key "$T/one.pub" --fpr "$K1" "$D/graphite-test-x86_64.iso.sha256" "$D/graphite-test-x86_64.iso"); RC=$?
 check "tampered checksum file is rejected (signature no longer matches)" '[ $RC != 0 ] && grep -q "bad signature" <<<"$OUT"'
 
