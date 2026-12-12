@@ -49,6 +49,14 @@ Same file list in both ISOs; every package and every other file is identical exc
 
 The four random-ID files are also a privacy issue: today every live boot of one ISO shares them.
 
+**Fixed (Dec 2026, untested in a real build yet):** the build hook
+`airootfs/etc/pacman.d/hooks/zzzz50-graphite-drop-random-ids.hook` removes `brlapi.key`, the iSCSI
+initiator name, the NVMe hostid/hostnqn and ldconfig's `aux-cache` from the image (it runs before
+`zzzz99`, which then strips it), and `graphite-live-ids.service` (sysinit) creates fresh ones on
+every live boot. Installed systems get their own from pacstrap's hooks as before. The `graphite.db`
+difference is still open. Test: `tests/live-ids-check.sh`; check a real double build with
+`tools/compare-isos.sh`.
+
 
 ## Building the packages without an Arch machine (makepkg in a chroot, $0)
 `tools/arch-chroot-build.sh` unpacks the official Arch bootstrap tarball (checksum-verified from the
