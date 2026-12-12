@@ -104,29 +104,49 @@ if ((! YES)); then
   [[ $c == yes ]] || die "aborted"
 fi
 
-# Kill processes that keep $MNT busy: chrooted into it (gpg-agent/dirmngr that pacman-key or pacman -U
-# start inside the chroot) or running with their working directory on it. Never kills this script.
-kill_mnt_procs() {
-  local pid r c
-  for pid in /proc/[0-9]*; do
-    [[ ${pid##*/} == "$$" || ${pid##*/} == "${BASHPID:-0}" ]] && continue
-    r=$(readlink "$pid/root" 2>/dev/null) || continue
-    c=$(readlink "$pid/cwd" 2>/dev/null) || c=
-    if [[ $r == "$MNT" || $r == "$MNT"/* || $c == "$MNT" || $c == "$MNT"/* ]]; then
-      kill -9 "${pid##*/}" 2>/dev/null
-    fi
+# Processes that keep $MNT busy: chrooted into it, working directory on it, or any open file or
+# mapping on it. That last case is the one that bit a VM run ("umount: /mnt: target is busy" at the
+# last step): pacman-key/gpg run from the LIVE side against $MNT/etc/pacman.d/gnupg leave a gpg-agent
+# or keyboxd there that is neither chrooted nor has its cwd on $MNT. Prints "PID COMMAND WHAT".
+# Never lists this script or its own subshells.
+mnt_holders() {
+  local pid p t
+  for p in /proc/[0-9]*; do
+    pid=${p##*/}
+    [[ $pid == "$$" || $pid == "${BASHPID:-0}" ]] && continue
+    for t in "$p/root" "$p/cwd" "$p"/fd/*; do
+      t=$(readlink "$t" 2>/dev/null) || continue
+      if [[ $t == "$MNT" || $t == "$MNT"/* ]]; then echo "$pid $(cat "$p/comm" 2>/dev/null) $t"; continue 2; fi
+    done
+    if grep -qF " $MNT/" "$p/maps" 2>/dev/null; then echo "$pid $(cat "$p/comm" 2>/dev/null) (mapped file under $MNT)"; fi
   done
   return 0
 }
-# Last step: unmount the target and close LUKS. A chrooted helper left behind by the install
-# (gpg-agent) used to make "umount: target is busy" fail an otherwise finished install, so
-# kill leftovers and retry before giving up.
+kill_mnt_procs() {
+  local pid
+  # ask the gpg daemons that were pointed at the target's keyring to quit cleanly first
+  command -v gpgconf >/dev/null && [[ -d $MNT/etc/pacman.d/gnupg ]] && gpgconf --homedir "$MNT/etc/pacman.d/gnupg" --kill all >/dev/null 2>&1
+  while read -r pid _; do kill -9 "$pid" 2>/dev/null; done < <(mnt_holders)
+  return 0
+}
+# Last step: unmount the target and close LUKS. A leftover helper used to make "umount: target is
+# busy" fail an otherwise finished install, so kill leftovers and retry; if it still fails, say who
+# holds the mount (diagnosable) and fall back to a lazy unmount instead of failing a finished install.
 finish_unmount() {
   local i
   for i in 1 2 3 4 5; do
     kill_mnt_procs
     umount -R "$MNT" 2>/dev/null && break
-    if ((i == 5)); then umount -R "$MNT"; return; fi
+    if ((i == 5)); then
+      # Everything is installed and synced; do not throw that away over a stuck mount. Say who
+      # holds it, detach lazily, and close LUKS (deferred if something still references it).
+      echo "graphite-iso-install: warning: $MNT is still busy after $i tries; processes holding it:" >&2
+      mnt_holders >&2
+      umount -R -l "$MNT" || { umount -R "$MNT"; return; }
+      echo "graphite-iso-install: warning: unmounted $MNT lazily (data was synced before)" >&2
+      cryptsetup close cryptroot 2>/dev/null || cryptsetup close --deferred cryptroot
+      return
+    fi
     sleep 2
   done
   cryptsetup close cryptroot

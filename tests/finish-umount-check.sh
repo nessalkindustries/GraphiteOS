@@ -24,8 +24,8 @@ printf '#!/bin/sh\necho "cryptsetup $*" >> "$STUB_DIR/log"\n' > "$T/bin/cryptset
 chmod +x "$T"/bin/*
 
 extract() { awk -v f="$1" '$0 ~ "^"f"\\(\\) \\{" {p=1} p {print} p && /^}/ {exit}' "$S"; }
-{ extract kill_mnt_procs; extract finish_unmount; } > "$T/funcs.sh"
-check "installer defines kill_mnt_procs and finish_unmount" '[ "$(grep -c "^[a-z_]*() {" "$T/funcs.sh")" = 2 ]'
+{ extract mnt_holders; extract kill_mnt_procs; extract finish_unmount; } > "$T/funcs.sh"
+check "installer defines kill_mnt_procs and finish_unmount" '[ "$(grep -c "^[a-z_]*() {" "$T/funcs.sh")" = 3 ]'
 
 run() {  # run <BUSY_TIMES>  -> sets RC, LOG
   rm -f "$T/n" "$T/log"; : > "$T/log"
@@ -37,8 +37,8 @@ check "free mount: one umount, then cryptsetup close, rc 0" '[ $RC = 0 ] && [ "$
 run 2
 check "busy twice then free: retries, still closes LUKS, rc 0" '[ $RC = 0 ] && [ "$(grep -c ^umount <<<"$LOG")" = 3 ] && grep -q "cryptsetup close cryptroot" <<<"$LOG"'
 run 99
-check "always busy: gives up with the real umount error, rc 32, LUKS not closed" '[ $RC = 32 ] && grep -q "target is busy" <<<"$OUT" && ! grep -q cryptsetup <<<"$LOG"'
-check "always busy: tries five times, then once more to show the error (5 quiet + 1 loud)" '[ "$(grep -c ^umount <<<"$LOG")" = 6 ]'
+check "always busy (even lazily): gives up with the real umount error, rc 32, LUKS not closed" '[ $RC = 32 ] && grep -q "target is busy" <<<"$OUT" && ! grep -q cryptsetup <<<"$LOG"'
+check "always busy: tries five times, then lazily, then once more to show the error" '[ "$(grep -c "^umount -R " <<<"$LOG")" = 7 ]'
 
 # kill_mnt_procs must never kill the installer itself and must kill a process whose cwd is on MNT
 M=$T/mnt; mkdir "$M"
@@ -49,6 +49,35 @@ command sleep 0.3
 check "kill_mnt_procs kills a process whose cwd is on the target" '! kill -0 $V 2>/dev/null'
 check "kill_mnt_procs does not kill its own shell" 'grep -q survived <<<"$KO"'
 kill -9 $V 2>/dev/null; wait 2>/dev/null
+
+# a process that is NOT chrooted and whose cwd is elsewhere, but holds an open file on the target
+# (the gpg-agent / keyboxd case from the VM run) must be found, listed, and killed
+mkdir -p "$M/etc"; : > "$M/etc/held"
+( cd / && exec 7<"$M/etc/held" && exec sleep 300 ) & V2=$!
+command sleep 0.3
+HO=$(MNT=$M bash -c 'source "$1"; mnt_holders' _ "$T/funcs.sh" 2>&1)
+check "mnt_holders lists a process with an open file on the target (not chrooted, cwd elsewhere)" 'grep -q "^$V2 " <<<"$HO"'
+KO=$(MNT=$M bash -c 'source "$1"; kill_mnt_procs; echo survived' _ "$T/funcs.sh" 2>&1); command sleep 0.3
+check "kill_mnt_procs kills the open-file holder" '! kill -0 $V2 2>/dev/null'
+kill -9 $V2 2>/dev/null; wait 2>/dev/null
+check "mnt_holders lists nothing for an unrelated target" '[ -z "$(MNT=$T/nothing-here bash -c "source \"$T/funcs.sh\"; mnt_holders")" ]'
+# still busy at the end: the failure message names the holders
+cat > "$T/bin/umount" <<'EOF'
+#!/bin/sh
+echo "umount: /mnt: target is busy." >&2; exit 32
+EOF
+FO=$(PATH="$T/bin:$PATH" MNT=$M bash -c 'source "$1"; mnt_holders() { echo "999 fakeholder fd"; }; kill_mnt_procs() { :; }; finish_unmount' _ "$T/funcs.sh" 2>&1); FRC=$?
+check "even lazy umount fails: warns with the holders, then the real error, rc 32" '[ $FRC = 32 ] && grep -q "999 fakeholder" <<<"$FO" && grep -q "warning:.*still busy" <<<"$FO"'
+# only a lazy unmount works (stub): install is kept, unmounted lazily, LUKS closed, rc 0
+cat > "$T/bin/umount" <<'EOF'
+#!/bin/sh
+echo "umount $*" >> "$STUB_DIR/log"
+case " $* " in *" -l "*) exit 0 ;; esac
+echo "umount: /mnt: target is busy." >&2; exit 32
+EOF
+: > "$T/log"
+FO=$(PATH="$T/bin:$PATH" STUB_DIR="$T" MNT=$M bash -c 'source "$1"; mnt_holders() { echo "999 fakeholder fd"; }; kill_mnt_procs() { :; }; finish_unmount' _ "$T/funcs.sh" 2>&1); FRC=$?
+check "only lazy umount works: warns, unmounts lazily, closes LUKS, rc 0" '[ $FRC = 0 ] && grep -q "unmounted .* lazily" <<<"$FO" && grep -q "umount -R -l" "$T/log" && grep -q "cryptsetup close cryptroot" "$T/log"'
 
 check "Finishing step uses finish_unmount, not a bare umount" 'grep -q "^finish_unmount$" "$S" && ! grep -q "^sync; umount -R" "$S"'
 check "release_disk also uses kill_mnt_procs" 'grep -q "^  kill_mnt_procs$" "$S"'
