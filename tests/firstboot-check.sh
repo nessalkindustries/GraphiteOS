@@ -80,9 +80,15 @@ has "$R/README.md" "unchecked checkbox in first-boot setup" "README perf options
 has "$R/docs/hardware-test-checklist.md" "Performance kernel (linux-zen)" "hardware checklist mentions the option"
 
 echo "== package =="
-rel=$(grep -E '^pkgrel=' "$R/graphite/pkgs/graphite-config/PKGBUILD")
-if [ "$rel" = "pkgrel=31" ]; then echo "ok   graphite-config pkgrel=31"; ok=$((ok+1))
-else echo "FAIL expected pkgrel=31, got $rel"; fails=$((fails+1)); fi
+# The first-boot linux-zen option shipped in graphite-config pkgrel 31. Derive the pkgrel from the
+# PKGBUILD (it moves with every release) and check it is a plain number at or above that floor,
+# and that pkgver matches graphite/VERSION, so the option cannot ship in an older package.
+PKG=$R/graphite/pkgs/graphite-config/PKGBUILD
+rel=$(sed -n 's/^pkgrel=//p' "$PKG"); ver=$(sed -n 's/^pkgver=//p' "$PKG"); FLOOR=31
+if [[ $rel =~ ^[0-9]+$ ]] && [ "$rel" -ge "$FLOOR" ]; then echo "ok   graphite-config pkgrel=$rel (>= $FLOOR, the release with the first-boot option)"; ok=$((ok+1))
+else echo "FAIL graphite-config pkgrel must be a number >= $FLOOR, got '$rel'"; fails=$((fails+1)); fi
+if [ "$ver" = "$(tr -d '[:space:]' < "$R/graphite/VERSION")" ]; then echo "ok   graphite-config pkgver=$ver matches graphite/VERSION"; ok=$((ok+1))
+else echo "FAIL graphite-config pkgver '$ver' differs from graphite/VERSION"; fails=$((fails+1)); fi
 
 echo "firstboot-check ok=$ok fails=$fails"
 exit $((fails>0))
