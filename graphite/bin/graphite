@@ -38,7 +38,7 @@ Usage: graphite <command> [args]
   snapshots                   list Snapper snapshots of /
   rollback N                  make snapshot N the new root (reboot afterwards)
   secureboot status|plan|setup|sign|verify   opt-in Secure Boot with sbctl (docs/secure-boot.md)
-  doctor                      health checks (services, portals, snapshots, firewall, zram)
+  doctor                      health checks (services, portals, snapshots, firewall, zram, repo signatures, disk space, GPU driver)
   install [args]              run the installer (install.sh)
   version | debug | help
 HELP
@@ -219,6 +219,18 @@ doctor() {
   check "power-profiles-daemon active" 'systemctl is-active power-profiles-daemon.service'
   check "timers: fstrim paccache reflector" 'systemctl is-enabled fstrim.timer paccache.timer reflector.timer'
   check "sudo requires a password for wheel" '! grep -rqs NOPASSWD /etc/sudoers.d/10-graphite-wheel'
+  # security and hardware defaults (docs/security-playbook.md, docs/nvidia.md)
+  if pacman-conf --repo=graphite >/dev/null 2>&1; then
+    check "[graphite] repo requires package signatures (SigLevel Required)" 'pacman-conf --repo=graphite SigLevel | grep -q Required'
+  fi
+  check "at least 2 GiB free on /" '[[ $(df --output=avail -B1 / | tail -1 | tr -d " ") -ge 2147483648 ]]'
+  local gen; gen=$(graphite-gpu nvidia-support 2>/dev/null) || true
+  check "NVIDIA driver matches the GPU (open driver only on Turing or newer)" '! { [[ $gen == legacy ]] && pacman -Q nvidia-open nvidia-open-dkms 2>/dev/null | grep -q .; }'
+  [[ $gen == modern ]] && ! pacman -Q nvidia-open >/dev/null 2>&1 && ! pacman -Q nvidia-open-dkms >/dev/null 2>&1 \
+    && echo "  note  NVIDIA GPU (Turing or newer) without the NVIDIA driver: run  graphite gpu setup"
+  if systemctl is-active --quiet sshd.service 2>/dev/null; then
+    echo "  note  sshd is running: anyone on your network can try to log in (stop with: sudo systemctl disable --now sshd)"
+  fi
   echo "Desktop"
   check "xdg-desktop-portal-hyprland installed" 'pacman -Q xdg-desktop-portal-hyprland'
   check "xdg-desktop-portal-gtk installed" 'pacman -Q xdg-desktop-portal-gtk'
