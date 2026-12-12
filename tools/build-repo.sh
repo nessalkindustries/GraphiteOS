@@ -27,8 +27,10 @@ run() { if [[ $EUID -eq 0 ]]; then runuser -u builder -- "$@"; else "$@"; fi; }
 if [[ $EUID -eq 0 ]]; then id builder >/dev/null 2>&1 || useradd -m builder; chown -R builder "$WORK" "$SRCDEST"; fi
 # GRAPHITE_PKGREL_BUMP=N: append .N to every pkgrel (test builds of a "newer" repo: tests/qemu-install.py)
 if [[ -n ${GRAPHITE_PKGREL_BUMP:-} ]]; then sed -i -E "s/^pkgrel=([0-9]+)$/pkgrel=\\1.$GRAPHITE_PKGREL_BUMP/" "$WORK"/graphite/pkgs/*/PKGBUILD; fi
-pkgs=(graphite-config graphite-meta graphite-themes graphite-agent graphite-agent-model graphite-agent-voice-model)
-if [[ -n ${GRAPHITE_SIGN_KEY:-} ]]; then
+# GRAPHITE_PKGS="graphite-config ...": build only these packages (default: all; the keyring is added only for the default set)
+if [[ -n ${GRAPHITE_PKGS:-} ]]; then read -r -a pkgs <<<"$GRAPHITE_PKGS"
+else pkgs=(graphite-config graphite-meta graphite-themes graphite-agent graphite-agent-model graphite-agent-voice-model); fi
+if [[ -n ${GRAPHITE_SIGN_KEY:-} ]] && { [[ -z ${GRAPHITE_PKGS:-} ]] || [[ " ${GRAPHITE_PKGS} " == *" graphite-keyring "* ]]; }; then
   # graphite-keyring: the signing key + any extra public keys in keys/*.asc (rotation)
   KR="$WORK/keyring"; mkdir -p "$KR"
   { gpg --batch --armor --export "$GRAPHITE_SIGN_KEY"; cat keys/*.asc 2>/dev/null || true; } > "$KR/graphite.asc"
@@ -38,7 +40,7 @@ if [[ -n ${GRAPHITE_SIGN_KEY:-} ]]; then
   rm -rf "$G"
   grep -v -e '^#' -e '^$' keys/revoked 2>/dev/null > "$KR/graphite-revoked" || : > "$KR/graphite-revoked"
   while IFS= read -r r; do sed -i "/^$r:/d" "$KR/graphite-trusted"; done < "$KR/graphite-revoked"
-  pkgs+=(graphite-keyring)
+  [[ " ${pkgs[*]} " == *" graphite-keyring "* ]] || pkgs+=(graphite-keyring)
 fi
 for p in "${pkgs[@]}"; do
   (cd "$WORK/graphite/pkgs/$p" && run env GRAPHITE_SRC="$WORK/graphite" SRCDEST="$SRCDEST" PKGDEST="$WORK/pkgs" GRAPHITE_KEYRING_DIR="$WORK/keyring" makepkg -f --nodeps --noconfirm >/dev/null)

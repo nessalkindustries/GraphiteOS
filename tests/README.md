@@ -87,6 +87,7 @@ tests/agent-check.sh            # graphite-agent unit tests
 tests/update-snapshot-check.sh  # graphite update stops when the pre-update snapshot fails; --allow-no-snapshot overrides
 tests/repo-sync-pair-check.sh   # [graphite] db+sig pair / mixed-pair workaround
 tests/iso-sign-check.sh         # ISO checksum signing + verification with throwaway keys (no VM, no real key)
+tests/chroot-build-check.sh      # real makepkg build in an Arch chroot (integration part runs only if the chroot exists)
 tests/publish-check.sh          # publish / promote / record-tested against a local dir (no R2, no VM)
 tests/live-iso-check.sh         # live ISO lockdown: SSH/docker off, no empty/root password login, sudo scope
 ```

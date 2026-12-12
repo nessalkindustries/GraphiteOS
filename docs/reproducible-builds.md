@@ -46,6 +46,25 @@ Same file list in both ISOs; every package and every other file is identical exc
 The four random-ID files are also a privacy issue: today every live boot of one ISO shares them.
 
 
+## Building the packages without an Arch machine (makepkg in a chroot, $0)
+`tools/arch-chroot-build.sh` unpacks the official Arch bootstrap tarball (checksum-verified from the
+mirror) into a directory, installs `base-devel` there, and runs `tools/build-repo.sh` inside it with
+`chroot` in a private mount namespace: nothing is installed or mounted on the host, and the host
+needs only `sudo -n`, `tar`, `zstd`, `curl` and `unshare`.
+
+```sh
+tools/arch-chroot-build.sh setup                                   # once, ~1.5 GB, a couple of minutes
+GRAPHITE_PKGS="graphite-config" tools/arch-chroot-build.sh build out/chroot-repo
+```
+The output is a repo directory (packages, `graphite.db`, `chroot-build-info.txt`) built with real
+`makepkg` from the PKGBUILDs, **unsigned**; sign on the machine that holds the key (docs/package-repo.md).
+Checked on the box (Dec 2026): two builds of `graphite-config` were byte-identical, and the earlier
+hand-assembled testing package `graphite-config-0.3.0-33` had the same 190 files and 28 symlinks, with
+identical contents, as a real build of the same commit (only `.BUILDINFO`, `.MTREE` and `.PKGINFO` differ).
+`tests/chroot-build-check.sh` covers it (the real build part runs only when the chroot exists).
+The chroot follows the current Arch mirror (the bootstrap is "latest"), so it does not pin an
+Arch Linux Archive day the way `build.sh --container` does.
+
 ## Known gaps
 - Without `GRAPHITE_SNAPSHOT`, live mirrors are used and builds are only reproducible on the same day.
 - Byte-identical ISOs: not yet. A double build differs only in the files listed above. Graphite packages and all other files are identical.
