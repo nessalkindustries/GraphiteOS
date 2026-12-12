@@ -4,7 +4,7 @@
 #  2. stages a temp copy of the archiso profile (the repo itself is never modified)
 #  3. installs graphite-config + meta-packages from [graphite] into the ISO, and
 #     embeds the installer tree (/opt/graphite) and the repo (/opt/graphite-repo)
-#   ./build.sh [--nvidia]              -> natively on Arch (root + archiso + base-devel)
+#   ./build.sh [--release] [--nvidia]  -> natively on Arch (root + archiso + base-devel)
 #   ./build.sh --container [--nvidia]  -> in a privileged archlinux container
 # Reproducibility (docs/reproducible-builds.md):
 #   SOURCE_DATE_EPOCH  defaults to the last git commit time (ISO label/version, mtimes)
@@ -15,14 +15,22 @@
 #   With GRAPHITE_SNAPSHOT set, the container's own packages also come from that archive day.
 # Signed repo (docs/package-repo.md): GRAPHITE_SIGN_KEY=<gpg key id> signs packages + db, and the
 #   ISO checksum file (out/<iso>.sha256.asc, docs/verify-iso.md).
+#   --release          refuse to build unless GRAPHITE_SIGN_KEY is set and the package snapshot is pinned
+#                      (without it the ISO is a TEST BUILD: unsigned repo, no checksum signature)
 # GRAPHITE_REPO_URL: remote [graphite] mirror (e.g. https://download.graphiteos.org/repo/$arch) that
 #   installed systems update from; only used with a signed repo. Empty = local repo only.
 # PKGCACHE (default /var/cache/graphite-pkg) is shared with the container so
 # rebuilds and the QEMU harness (pacman CacheServer) don't re-download packages.
 set -euo pipefail
 cd "$(dirname "$0")"
-NVIDIA=0; CONTAINER=0
-for a in "$@"; do case $a in --nvidia) NVIDIA=1;; --container) CONTAINER=1;; *) echo "unknown arg $a"; exit 1;; esac; done
+NVIDIA=0; CONTAINER=0; RELEASE=0
+for a in "$@"; do case $a in --nvidia) NVIDIA=1;; --container) CONTAINER=1;; --release) RELEASE=1;; *) echo "unknown arg $a"; exit 1;; esac; done
+# --release refuses to build an ISO that could not be verified: it needs the signing key (signed repo
+# + signed checksums) and a pinned package snapshot. Without it the ISO is a test build.
+if [ "$RELEASE" = 1 ]; then
+  [ -n "${GRAPHITE_SIGN_KEY:-}" ] || { echo "build.sh --release: refusing an unsigned build; set GRAPHITE_SIGN_KEY=<key fingerprint> (docs/verify-iso.md)" >&2; exit 1; }
+  [ "${GRAPHITE_SNAPSHOT-x}" != live ] || { echo "build.sh --release: refusing GRAPHITE_SNAPSHOT=live; releases use a pinned archive day" >&2; exit 1; }
+fi
 OUT=${OUT:-$PWD/out}; WORK=${WORK:-/tmp/graphite-work}
 PKGCACHE=${PKGCACHE:-/var/cache/graphite-pkg}
 # our own packages come from the local repo; never reuse a stale same-version copy from the shared cache
@@ -134,5 +142,7 @@ cp "$WORK/iso/graphite/pkglist.x86_64.txt" "$OUT/build-packages.txt" 2>/dev/null
 if [ -n "$GRAPHITE_SIGN_KEY" ]; then
   ./tools/sign-checksums.sh "$OUT/$(basename "$ISO").sha256"
   cp "$OUT/graphite-repo/graphite.pub" "$OUT/graphite.pub"
+else
+  echo "NOTE: unsigned TEST BUILD (no GRAPHITE_SIGN_KEY): not for release. Releases: GRAPHITE_SIGN_KEY=<fingerprint> ./build.sh --release" >&2
 fi
 ls -lh "$OUT"/*.iso; cat "$OUT/build-info.txt"

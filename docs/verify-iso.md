@@ -51,3 +51,8 @@ GRAPHITE_SIGN_KEY=ABF3C3CE7BF91BD33A68DF00B636FD2EE2B1C39E tools/sign-checksums.
 also writes `out/<iso>.sha256.asc` and copies `graphite.pub` to `out/`. Publish the `.iso`, `.sha256`,
 `.sha256.asc` and `graphite.pub` together. `tests/iso-sign-check.sh` covers signing and verification
 with a throwaway key (no VM, no real key).
+
+## Building a release
+`./build.sh --release` refuses to run unless `GRAPHITE_SIGN_KEY` is set (signed packages, signed
+`<iso>.sha256.asc`) and the package snapshot is pinned (`GRAPHITE_SNAPSHOT` not `live`). A build without
+`--release` is a test build and says so; test ISOs are for the VM harness, never for publishing.
