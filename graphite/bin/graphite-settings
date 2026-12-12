@@ -8,7 +8,11 @@
 # Usage: graphite-settings [open|close|toggle] | init | get [KEY] | set KEY VALUE | keys | wifi-list | about
 set -uo pipefail
 CONF="$HOME/.config/graphite/settings.conf"
-declare -A DEF=([scale]=auto [kb_layout]=us [kb_variant]="" [sensitivity]=0 [natural_scroll]=true [follow_mouse]=1)
+declare -A DEF=([scale]=auto [kb_layout]=us [kb_variant]="" [sensitivity]=0 [natural_scroll]=true [follow_mouse]=1
+               [text_scale]=1 [high_contrast]=false)
+# text_scale / high_contrast (accessibility): applied to GTK/libadwaita apps through the standard
+# GNOME interface keys (dconf, so they persist), and recorded here like the other settings.
+KEYS="scale kb_layout kb_variant sensitivity natural_scroll follow_mouse text_scale high_contrast"
 
 val() {  # current stored value or default
   local k=$1 v
@@ -19,7 +23,7 @@ write() {  # regenerate settings.conf from the stored values (+ one override)
   local ok=$1 ov=$2 k v tmp
   mkdir -p "${CONF%/*}"; tmp=$(mktemp "$CONF.XXXX")
   { echo "# Written by graphite-settings (Settings app / \`graphite settings set\`). Edit with those."
-    for k in scale kb_layout kb_variant sensitivity natural_scroll follow_mouse; do
+    for k in $KEYS; do
       v=$(val "$k"); [[ $k == "$ok" ]] && v=$ov; echo "# graphite: $k = ${v:-\"\"}"; declare -g "S_$k=$v"
     done
     [[ $S_scale == auto ]] && echo "monitor = ,preferred,auto,1" || echo "monitor = ,preferred,auto,$S_scale"
@@ -51,6 +55,8 @@ valid() {
     sensitivity) [[ $2 =~ ^-?(0(\.[0-9]+)?|1(\.0+)?)$ ]] ;;
     natural_scroll) [[ $2 == true || $2 == false ]] ;;
     follow_mouse) [[ $2 =~ ^[0-3]$ ]] ;;
+    text_scale) [[ $2 =~ ^(1|1\.1|1\.25|1\.5|1\.75|2)$ ]] ;;
+    high_contrast) [[ $2 == true || $2 == false ]] ;;
     *) return 1 ;;
   esac
 }
@@ -59,6 +65,10 @@ valid() {
 # take longer than any sane timeout on a slow machine, so it is only the fallback.
 apply() {
   local k=$1 v=$2 kw
+  case $k in    # accessibility: GTK/libadwaita read these live (no Hyprland reload)
+    text_scale) command -v gsettings >/dev/null && timeout 10 gsettings set org.gnome.desktop.interface text-scaling-factor "$v" 2>/dev/null; return 0 ;;
+    high_contrast) command -v gsettings >/dev/null && timeout 10 gsettings set org.gnome.desktop.a11y.interface high-contrast "$v" 2>/dev/null; return 0 ;;
+  esac
   case $k in
     sensitivity|follow_mouse|kb_layout) kw="input:$k $v" ;;
     natural_scroll) kw="input:touchpad:natural_scroll $v" ;;
@@ -88,10 +98,10 @@ case ${1:-open} in
     [[ -f $d/Colors.qml || ! -f $b ]] || { mkdir -p "$d"; cp "$b" "$d/Colors.qml"; }
     setsid -f qs -c graphite-settings >/dev/null 2>&1 ;;
   init) [[ -f $CONF && -f $LUA ]] || write "" "" ;;   # defaults, so hyprland.conf's source line always resolves
-  keys) printf '%s\n' scale kb_layout kb_variant sensitivity natural_scroll follow_mouse ;;
+  keys) printf '%s\n' $KEYS ;;
   get)
     if [[ -n ${2:-} ]]; then [[ -v DEF[$2] ]] || { echo "unknown key: $2" >&2; exit 1; }; val "$2"; exit; fi
-    for k in scale kb_layout kb_variant sensitivity natural_scroll follow_mouse; do echo "$k=$(val $k)"; done
+    for k in $KEYS; do echo "$k=$(val $k)"; done
     echo "theme=$(graphite-theme current 2>/dev/null)"
     echo "bar=$(cat "$HOME/.config/graphite/bar" 2>/dev/null || echo quickshell)"
     echo "wifi=$(timeout 10 nmcli radio wifi 2>/dev/null || echo unknown)" ;;
