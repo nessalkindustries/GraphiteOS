@@ -9,6 +9,11 @@
   **promoted** to stable (docs/package-repo.md).
 - `graphite update` is the only updater: Arch news, a labelled Snapper pre-update snapshot, `pacman -Syu`,
   migrations, pacnew report, `arch-audit -u`. Undo with `graphite rollback N` (docs/recovery.md).
+- **If the pre-update snapshot fails, `graphite update` stops before pacman runs** (exit 1, "Nothing was
+  changed"), because without it `graphite rollback` could not undo the update. Fix Snapper (`graphite doctor`,
+  `sudo snapper -c root list`, free disk space) or run `graphite update --allow-no-snapshot` to update anyway
+  (loud warning, no undo point). Systems with no Snapper root config (non-Btrfs installs) print a notice and
+  update normally. `tests/update-snapshot-check.sh` pins this (no VM).
 
 ## What a test run does and does not tell you
 | Profile (tests/README.md) | Covers | Does not cover |
