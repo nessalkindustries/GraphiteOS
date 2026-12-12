@@ -82,10 +82,10 @@ Run these on the host; they do not boot a VM or build an ISO:
 
 ```sh
 tests/harness-check.sh          # argument parsing, check groups, package-injection script
+tests/docker-group-check.sh     # installer adds the docker group only with --docker-group; keeps existing members
 tests/agent-check.sh            # graphite-agent unit tests
 tests/repo-sync-pair-check.sh   # [graphite] db+sig pair / mixed-pair workaround
 tests/publish-check.sh          # publish / promote / record-tested against a local dir (no R2, no VM)
-tests/docker-group-check.sh     # installer adds the docker group only with --docker-group; keeps existing members
 ```
 
 ## Other flags
