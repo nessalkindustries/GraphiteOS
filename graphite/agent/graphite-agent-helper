@@ -3,7 +3,9 @@
 
 Run by `graphite-agent approve|undo` through pkexec (polkit action org.graphiteos.agent.packages,
 your password every time). It trusts nothing from the caller: fixed operations only, package
-names checked again here (own copy of the protected list), official repos only, no free-form
+names checked again here (own copy of the protected list), official repos only (for the package
+and every dependency it would pull in; protected packages are never installed, upgraded or removed
+as a side effect, and `reinstall` is checked like `install`), no free-form
 pacman arguments. Every operation takes a Btrfs snapshot of / first (snapper, config "root") and
 verifies it exists; if that fails nothing is changed. Prints one JSON line.
 
@@ -48,6 +50,34 @@ def check(names):
         if not PKG_NAME.fullmatch(n):
             done(False, error=f"not a package name: {n[:64]!r}")
 
+OFFICIAL = ("core", "extra", "multilib")
+
+def sync_plan(pkgs):
+    """Everything `pacman -S --needed pkgs` would install or upgrade, dependencies included, as (repo, name)."""
+    rc, o, e = run(PACMAN + ["-Sp", "--print-format", "%r/%n", "--needed", "--noconfirm", "--", *pkgs], 120)
+    if rc:
+        done(False, error=f"could not resolve {' '.join(pkgs)[:80]} ({(e or o).strip().splitlines()[-1][:160] if (e or o).strip() else rc}); nothing was changed")
+    return [tuple(l.strip().split("/", 1)) for l in o.splitlines() if "/" in l and not l.startswith(("error", "warning"))]
+
+def guard_install(pkgs):
+    """install/reinstall: every package pacman would pull in (dependencies too) must come from the
+    official repos and must not be a protected system package (installing or upgrading those is
+    not something an agent action may do)."""
+    for repo, name in sync_plan(pkgs):
+        if repo not in OFFICIAL:
+            done(False, error=f"{name} would come from the {repo} repo, not the official repos; nothing was changed")
+        if PROTECTED.match(name):
+            done(False, error=f"this would also install or upgrade {name}, a protected system package; nothing was changed")
+
+def guard_remove(pkg):
+    """remove: pacman -Rns also removes dependencies nothing else needs; none of them may be protected."""
+    rc, o, e = run(PACMAN + ["-Rnsp", "--print-format", "%n", "--", pkg], 60)
+    if rc:
+        done(False, error=f"could not work out what removing {pkg} would remove; nothing was changed")
+    bad = [n for n in o.split() if PROTECTED.match(n)]
+    if bad:
+        done(False, error=f"removing {pkg} would also remove protected package(s): {' '.join(bad)}; nothing was changed")
+
 def snapshot(desc):
     try:
         rc, o, e = run(SNAPPER + ["-c", "root", "create", "--type", "single", "--cleanup-algorithm",
@@ -73,6 +103,9 @@ def main(a):
         deps = [] if rest[1] == "-" else rest[1].split(",")
         rest = rest[2:]
         check(deps or ["x"])
+        bad = [p for p in rest + deps if PROTECTED.match(p)]
+        if bad:
+            done(False, error="refusing protected packages: " + " ".join(bad) + " (use `graphite rollback` to undo instead)")
     check(rest)
     if op in ("install", "remove") and len(rest) != 1:
         done(False, error=f"{op} takes one package")
@@ -104,6 +137,10 @@ def main(a):
             done(False, error="refusing protected packages: " + " ".join(bad))
     if op in ("install", "reinstall") and shutil.disk_usage(ROOT).free < MIN_FREE:
         done(False, error="less than 2 GiB free on /; nothing was changed")
+    if op in ("install", "reinstall"):
+        guard_install(rest)
+    elif op == "remove":
+        guard_remove(rest[0])
     snap = snapshot(f"graphite-agent: before {op} {' '.join(rest)[:120]} (action {aid})")
     if op == "install":
         cmd = PACMAN + ["-S", "--needed", "--noconfirm", "--", rest[0]]
