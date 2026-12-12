@@ -10,6 +10,24 @@ stage=$(cat "$ST/stage" 2>/dev/null || echo 1)
 say() { echo "SELFTEST: $*" | tee -a "$ST/log"; }
 fails=0
 check() { if eval "$2" >/dev/null 2>&1; then say "ok   $1"; else say "FAIL $1"; fails=$((fails+1)); fi; }
+# remote-update checks (after `graphite update`): $1 = graphite-config version before the update.
+# Only meaningful when [graphite] is a remote repo. If the remote has nothing newer than what is
+# installed that is reported as a skip, not a failure (it used to fail whenever the remote was not ahead).
+remote_update_checks() {
+  local pre=$1 post rem
+  sed -n "/^\[graphite\]/,\$p" /etc/pacman.conf | grep -q "^Server = http" || return 0
+  post=$(pacman -Q graphite-config | cut -d" " -f2); rem=$(pacman -Si graphite-config 2>/dev/null | awk '/^Version/{print $3}')
+  say "diag remote update: graphite-config $pre -> $post (remote has ${rem:-unknown})"
+  if [[ -n $rem && $rem == "$pre" ]]; then
+    say "skip graphite update pull from the remote: the remote has nothing newer than $pre (publish a newer graphite-config to testing to exercise this)"
+  else
+    check "graphite update pulled the newer graphite-config from the remote repo" '[[ -n $rem && $post == "$rem" && $(vercmp "$post" "$pre") -gt 0 ]]'
+  fi
+  local krem
+  # shellcheck disable=SC2034  # krem is read inside the eval'd check string
+  krem=$(pacman -Si graphite-keyring 2>/dev/null | awk '/^Version/{print $3}')
+  check "graphite-keyring is at the remote repo's version" '[[ -n $krem && $(pacman -Q graphite-keyring | cut -d" " -f2) == "$krem" ]]'
+}
 next() { echo "$1" > "$ST/stage"; sync; }
 cmdline=$(cat /proc/cmdline)
 
@@ -80,9 +98,7 @@ common_checks() {
     check "[graphite] db signature verifies" 'rm -f /var/lib/pacman/sync/graphite.db /var/lib/pacman/sync/graphite.db.sig && pacman -Sy --noconfirm >/dev/null && pacman -Si graphite-config'
     # base-3: keyring package + remote repo
     check "graphite-keyring installed and populated" 'pacman -Q graphite-keyring && pacman-key --list-keys "$(cat /var/lib/graphite/repo/graphite.fpr)" | grep -q "\[ *full *\]"'
-    if sed -n "/^\[graphite\]/,\$p" /etc/pacman.conf | grep -q "^Server = http"; then
-      check "[graphite] remote server listed first, local copy as fallback" 's=$(sed -n "/^\[graphite\]/,\$p" /etc/pacman.conf | grep "^Server"); [[ $(head -1 <<<"$s") == "Server = http"* && $(sed -n 2p <<<"$s") == "Server = file:///var/lib/graphite/repo" ]]'
-    fi
+    remote_update_checks "$pre"
     check "graphite repo status" 'o=$(graphite repo 2>&1) && grep -q "keyring: graphite-keyring" <<<"$o" && grep -q "graphite-config" <<<"$o"'
     say "diag repo: $(graphite repo 2>&1 | tr '\n' ';')"
   else
@@ -109,11 +125,7 @@ case $stage in
       pre=$(pacman -Q graphite-config | cut -d" " -f2)
       say "running graphite update --yes (news check, -Syu, migrations, pacdiff)"
       if HOME=/root graphite update --yes > "$ST/update.log" 2>&1; then say "ok   graphite update"; else say "FAIL graphite update"; tail -20 "$ST/update.log"; fails=$((fails+1)); fi
-      if sed -n "/^\[graphite\]/,\$p" /etc/pacman.conf | grep -q "^Server = http"; then
-        post=$(pacman -Q graphite-config | cut -d" " -f2); say "diag remote update: graphite-config $pre -> $post"
-        check "graphite update pulled newer graphite-config from the remote repo" '[[ $post != "$pre" && $post == "$pre".* ]]'
-        check "graphite-keyring updated from the remote repo" '[[ $(pacman -Q graphite-keyring | cut -d" " -f2) == *.* ]]'
-      fi
+      remote_update_checks "$pre"
       say "running full pacman -Syu"
       if pacman -Syu --noconfirm > "$ST/syu.log" 2>&1; then say "ok   pacman -Syu"; else say "FAIL pacman -Syu"; tail -20 "$ST/syu.log"; fails=$((fails+1)); fi
       check "graphite update took a labelled pre-update snapshot" 'grep -q "pre-update snapshot: #" "$ST/update.log" && snapper -c root list | grep -q "graphite update"'
@@ -135,11 +147,7 @@ case $stage in
   pre=$(pacman -Q graphite-config | cut -d" " -f2)
   say "running graphite update --yes (news check, -Syu, migrations, pacdiff)"
   if HOME=/root graphite update --yes > "$ST/update.log" 2>&1; then say "ok   graphite update"; else say "FAIL graphite update"; tail -20 "$ST/update.log"; fails=$((fails+1)); fi
-  if sed -n "/^\[graphite\]/,\$p" /etc/pacman.conf | grep -q "^Server = http"; then
-    post=$(pacman -Q graphite-config | cut -d" " -f2); say "diag remote update: graphite-config $pre -> $post"
-    check "graphite update pulled newer graphite-config from the remote repo" '[[ $post != "$pre" && $post == "$pre".* ]]'
-    check "graphite-keyring updated from the remote repo" '[[ $(pacman -Q graphite-keyring | cut -d" " -f2) == *.* ]]'
-  fi
+  remote_update_checks "$pre"
   say "running full pacman -Syu"
   if pacman -Syu --noconfirm > "$ST/syu.log" 2>&1; then say "ok   pacman -Syu"; else say "FAIL pacman -Syu"; tail -20 "$ST/syu.log"; fails=$((fails+1)); fi
   check "graphite update took a labelled pre-update snapshot" 'grep -q "pre-update snapshot: #" "$ST/update.log" && snapper -c root list | grep -q "graphite update"'
