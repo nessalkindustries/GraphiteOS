@@ -87,6 +87,16 @@ if [[ -z $DISK ]]; then lsblk -dpno NAME,SIZE,MODEL | grep -v -e loop -e sr; DIS
 [[ -b $DISK ]] || die "$DISK is not a block device"
 [[ $USERNAME =~ ^[a-z_][a-z0-9_-]*$ ]] || die "invalid username"
 [[ -e /usr/share/zoneinfo/$TZ_ ]] || die "unknown timezone $TZ_"
+# --nvidia installs the open NVIDIA kernel modules, which only support Turing (GTX 16xx / RTX 20xx) and
+# newer. If lspci finds NVIDIA GPUs and none of them is that new, install without it (nouveau) instead
+# of a driver that cannot drive the card; no NVIDIA GPU found at all (e.g. preparing another PC) keeps the flag.
+if ((NVIDIA)) && command -v graphite-gpu >/dev/null; then
+  if [[ $(graphite-gpu nvidia-support 2>/dev/null) == legacy ]]; then
+    NVIDIA=0
+    log "NVIDIA GPU older than Turing: the open NVIDIA driver does not support it; installing with the open-source nouveau driver instead"
+    log "(legacy proprietary drivers such as nvidia-580xx-dkms are AUR-only; see docs/nvidia.md)"
+  fi
+fi
 step "Checking the internet connection ($NET_HOST)"
 net_ok || die "$NO_NET_MSG"
 if ((! YES)); then

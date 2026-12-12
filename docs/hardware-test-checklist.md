@@ -43,6 +43,9 @@ which has the same fields; or copy this list into a blank issue.
 - [ ] Webcam
 - [ ] GPU acceleration: `glxinfo -B` / `vulkaninfo --summary` shows the real GPU
 - [ ] NVIDIA: graphite-nvidia ISO, `nvidia-smi`
+- [ ] NVIDIA (docs/nvidia.md): `graphite gpu nvidia-support` says modern/legacy as expected for your card; the installer's "NVIDIA driver" default matches
+- [ ] NVIDIA Turing or newer: `pacman -Q nvidia-open nvidia-open-lts` both present; desktop starts on the default `linux` entry **and** on the LTS entry (GRUB Advanced options); `cat /sys/module/nvidia_drm/parameters/modeset` is `Y`
+- [ ] NVIDIA older than Turing: installer leaves the driver off, desktop runs on nouveau
 - [ ] Battery life estimate / `powerprofilesctl` modes switch
 - [ ] Fingerprint reader / card reader / Thunderbolt dock (if present)
 - [ ] Firmware updates: `fwupdmgr get-devices`

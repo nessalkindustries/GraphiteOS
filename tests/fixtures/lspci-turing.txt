@@ -1,0 +1,2 @@
+01:00.0 VGA compatible controller [0300]: NVIDIA Corporation TU106 [GeForce RTX 2060] [10de:1f08] (rev a1)
+	Kernel driver in use: nouveau

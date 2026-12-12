@@ -4,9 +4,14 @@
 #   graphite gpu status              GPUs, kernel driver in use, installed/missing stack packages
 #   graphite gpu plan                packages 'setup' would install (no changes)
 #   graphite gpu setup [--yes]       install them (pacman --needed; asks for sudo)
-# NVIDIA: Turing (GTX 16xx / RTX 20xx) and newer get nvidia-open (nvidia-open-dkms + headers
-# when a kernel other than 'linux' is installed); older NVIDIA cards stay on nouveau (Mesa),
-# because their proprietary legacy drivers are not in the official repos.
+# NVIDIA by GPU generation (sources: Arch wiki NVIDIA#Installation, NVIDIA open-gpu-kernel-modules README):
+#   Turing (GTX 16xx / RTX 20xx) and newer -> open kernel modules: nvidia-open for linux,
+#     nvidia-open-lts for linux-lts (both prebuilt); if any other kernel is installed (zen, hardened)
+#     nvidia-open-dkms + headers for every installed kernel.
+#   Maxwell/Pascal/Volta (GTX 7xx-10xx, Titan V) and older -> NOT supported by the open modules and
+#     their legacy proprietary drivers (nvidia-580xx-dkms, 470xx, ...) are AUR-only: stay on nouveau
+#     (Mesa/NVK); Graphite does not install AUR packages.
+#   graphite gpu nvidia-support         prints modern|legacy|none (installer helper; exit 0 only for modern)
 # GRAPHITE_LSPCI=<file> replaces `lspci -nnk` output (tests).
 set -uo pipefail
 lspci_out() { if [[ -n ${GRAPHITE_LSPCI:-} ]]; then cat "$GRAPHITE_LSPCI"; else lspci -nnk 2>/dev/null; fi; }
@@ -34,12 +39,22 @@ stack() {   # packages for one vendor (+ device id for NVIDIA)
     nvidia)
       if nv_modern "$2"; then
         local ks others=0 k; ks=$(kernels)
-        for k in $ks; do [[ $k == linux ]] || others=1; done
+        for k in $ks; do [[ $k == linux || $k == linux-lts ]] || others=1; done
         if ((others)); then echo nvidia-open-dkms; for k in $ks; do echo "$k-headers"; done
-        else echo nvidia-open; fi
+        else echo nvidia-open; installed linux-lts && echo nvidia-open-lts; fi
         echo nvidia-utils lib32-nvidia-utils nvidia-settings libva-nvidia-driver vulkan-icd-loader lib32-vulkan-icd-loader
       else echo mesa lib32-mesa vulkan-nouveau lib32-vulkan-nouveau; fi ;;
   esac
+}
+# modern|legacy|none: modern = at least one Turing-or-newer NVIDIA display controller (open modules work)
+nvidia_support() {
+  local v d drv name seen=none
+  while read -r v d drv name; do
+    [[ $(vendor "$v") == nvidia ]] || continue
+    if nv_modern "$d"; then echo modern; return 0; fi
+    seen=legacy
+  done < <(gpus)
+  echo "$seen"; return 1
 }
 wanted() { local v d drv name; while read -r v d drv name; do stack "$(vendor "$v")" "$d"; done < <(gpus) | tr ' ' '\n' | awk 'NF && !s[$0]++'; }
 missing() { local p; for p in $(wanted); do installed "$p" || echo "$p"; done; }
@@ -49,7 +64,7 @@ status() {
   while read -r v d drv name; do
     n=$((n + 1)); echo "gpu $n:       $name"
     echo "  vendor:    $(vendor "$v") [$v:$d]   driver in use: $drv"
-    [[ $(vendor "$v") == nvidia ]] && ! nv_modern "$d" && echo "  note:      pre-Turing NVIDIA: stays on nouveau (Mesa); legacy proprietary drivers are not in the official repos"
+    [[ $(vendor "$v") == nvidia ]] && ! nv_modern "$d" && echo "  note:      pre-Turing NVIDIA: stays on nouveau (Mesa); the open modules need Turing or newer and the legacy proprietary drivers (nvidia-580xx-dkms for Maxwell/Pascal/Volta) are AUR-only"
   done < <(gpus)
   ((n)) || echo "gpu:         none found by lspci"
   local w m; w=$(wanted | tr '\n' ' '); m=$(missing | tr '\n' ' ')
@@ -60,6 +75,7 @@ status() {
 
 case ${1:-status} in
   status) status ;;
+  nvidia-support) nvidia_support ;;
   plan) m=$(missing); [[ -n $m ]] && echo "$m" || echo "nothing to install" ;;
   setup)
     yes=0; [[ ${2:-} == --yes || ${2:-} == -y ]] && yes=1
@@ -67,10 +83,13 @@ case ${1:-status} in
     ((${#m[@]})) || { echo "GPU stack complete: nothing to install"; exit 0; }
     echo "Will install: ${m[*]}"
     if ((!yes)); then read -r -p "Proceed? [y/N] " a; [[ $a == [yY]* ]] || exit 1; fi
-    sudo pacman -S --needed --noconfirm "${m[@]}" || exit 1
+    # switching from prebuilt nvidia-open[-lts] to the dkms variant (a non-default kernel was added) is a
+    # pacman package conflict: --ask 4 answers "replace" instead of failing under --noconfirm
+    ask=(); printf '%s\n' "${m[@]}" | grep -qx nvidia-open-dkms && { installed nvidia-open || installed nvidia-open-lts; } && ask=(--ask 4)
+    sudo pacman -S --needed --noconfirm "${ask[@]}" "${m[@]}" || exit 1
     if printf '%s\n' "${m[@]}" | grep -q '^nvidia'; then
       echo "NVIDIA driver installed. Reboot to load it (nouveau is blacklisted by nvidia-utils)."
     fi ;;
-  -h|--help|help) sed -n '2,10p' "$0" | sed 's/^# \{0,1\}//' ;;
-  *) sed -n '2,10p' "$0" | sed 's/^# \{0,1\}//' >&2; exit 1 ;;
+  -h|--help|help) sed -n '2,15p' "$0" | sed 's/^# \{0,1\}//' ;;
+  *) sed -n '2,15p' "$0" | sed 's/^# \{0,1\}//' >&2; exit 1 ;;
 esac
