@@ -30,6 +30,8 @@ No shell, no file edits by the model.
   graphite-agent history [--json] [N]     recent questions; history clear|on|off
   graphite-agent audit [TASK] [--json]    tool calls, agent hops and state changes of recent tasks
   graphite-agent agents [on|off] [--json] the specialist agents and their tools; off = one agent
+  graphite-agent model [list|use NAME|default]  switch between local models (.gguf files in
+                                          /usr/share/graphite-agent/models or ~/.local/share/...)
   graphite-agent cloud [status|on|off]    the optional Grok tier (your own xAI API key; off by
                                           default); cloud key (stdin) | forget-key | model NAME |
                                           cap N | share-notes on|off | share-files on|off
@@ -113,12 +115,90 @@ def llm_key():
     except OSError:
         return None
 
+MODEL_CHOICE = os.path.join(os.environ.get("XDG_CONFIG_HOME") or os.path.expanduser("~/.config"),
+                            "graphite", "agent-model")      # 'graphite-agent model use NAME'
+MODEL_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._+-]{0,127}\.gguf")
+
+def local_models():
+    """Every .gguf in the system model dir and the per-user dir: [(name, path)], system first."""
+    seen, out = set(), []
+    for d in (os.path.dirname(SYSTEM_MODEL), MODEL_DIR):
+        try:
+            names = sorted(os.listdir(d))
+        except OSError:
+            continue
+        for n in names:
+            p = os.path.join(d, n)
+            if MODEL_NAME.fullmatch(n) and n not in seen and os.path.isfile(p):
+                seen.add(n); out.append((n, p))
+    return out
+
+def chosen_model():
+    """The model picked with 'graphite-agent model use', if valid; else None (the default)."""
+    try:
+        with open(MODEL_CHOICE) as f:
+            name = f.read().strip()
+    except OSError:
+        return None
+    return name if MODEL_NAME.fullmatch(name) else None
+
 def model_path():
-    """The system model (package) first, then the per-user copy; None if neither exists."""
+    """The chosen local model if it is still there, else the pinned default: the system model
+    (package) first, then the per-user copy; None if none exists."""
+    want = chosen_model()
+    if want:
+        for n, p in local_models():
+            if n == want:
+                return p
     for p in (SYSTEM_MODEL, USER_MODEL):
         if os.path.exists(p):
             return p
     return None
+
+def model_cmd(args):
+    """model [list|use NAME|default] [--json]: switch between local models (never a download)."""
+    js = "--json" in args
+    args = [a for a in args if a != "--json"]
+    cmd = args[0] if args else "list"
+    if cmd == "list":
+        cur = model_path()
+        ms = [{"name": n, "path": p, "active": p == cur, "default": n == MODEL_FILE} for n, p in local_models()]
+        if js:
+            print(json.dumps(ms))
+        else:
+            for m in ms:
+                print(("* " if m["active"] else "  ") + m["name"] + ("  (default)" if m["default"] else ""))
+            if not ms:
+                print("No local models. Run: sudo pacman -S graphite-agent-model")
+        return 0
+    if cmd == "use" and len(args) == 2:
+        name = os.path.basename(args[1])
+        if not MODEL_NAME.fullmatch(name) or name != args[1]:
+            print("graphite-agent: give a model file name from 'graphite-agent model list'", file=sys.stderr)
+            return 1
+        if name not in [n for n, _ in local_models()]:
+            print(f"graphite-agent: {name} is not in /usr/share/graphite-agent/models or {MODEL_DIR}", file=sys.stderr)
+            return 1
+        os.makedirs(os.path.dirname(MODEL_CHOICE), exist_ok=True)
+        tmp = MODEL_CHOICE + ".tmp"
+        with open(tmp, "w") as f:
+            f.write(name + "\n")
+        os.replace(tmp, MODEL_CHOICE)
+        if not os.environ.get("GRAPHITE_AGENT_NO_START"):
+            unload()          # the next question starts llama-server on the new model
+        print(f"Local model: {name}. It loads with the next question.")
+        return 0
+    if cmd == "default":
+        try:
+            os.remove(MODEL_CHOICE)
+        except FileNotFoundError:
+            pass
+        if not os.environ.get("GRAPHITE_AGENT_NO_START"):
+            unload()
+        print(f"Local model: the default ({MODEL_FILE}).")
+        return 0
+    print("usage: graphite-agent model [list|use NAME|default] [--json]", file=sys.stderr)
+    return 2
 PANEL = "^qs -c graphite-agent( |$)"     # only our own Quickshell config, never a bare `qs`
 # only the interpreter running an ask, never a shell or editor whose command line mentions one
 ASKS = r"^[^ ]*python[0-9.]* [^ ]*graphite-agent ask( |$)"
@@ -2488,6 +2568,12 @@ def main(argv):
             return 1
     if cmd == "agents":
         return agents_cmd(argv[1:])
+    if cmd == "model":
+        try:
+            return model_cmd(argv[1:])
+        except OSError as e:
+            print(f"graphite-agent: {e}", file=sys.stderr)
+            return 1
     if cmd == "cloud":
         try:
             return cloud_cmd(argv[1:])

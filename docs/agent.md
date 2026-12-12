@@ -236,3 +236,12 @@ an admin can create `/etc/graphite/agent-local-only` (`sudo touch /etc/graphite/
 While it exists, `graphite-agent cloud on` is refused, every answer stays on the local model (the
 panel says why), and `graphite-agent cloud status --json` shows `"blocked": true`. Remove the file to
 lift it. Test: `tests/agent-local-only-check.sh`.
+
+## Switching local models
+
+`graphite-agent model list` shows every `.gguf` in `/usr/share/graphite-agent/models` and
+`~/.local/share/graphite-agent/models`. `graphite-agent model use NAME` picks one (saved in
+`~/.config/graphite/agent-model`) and unloads the running model, so the next question loads the new one.
+`graphite-agent model default` goes back to the pinned Qwen model. If the chosen file disappears, the
+agent falls back to the default. Nothing is downloaded; models are only switched, never fetched, and
+cloud models are a separate opt-in (`graphite-agent cloud`). Test: `tests/agent-model-check.sh`.
