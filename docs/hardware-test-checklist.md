@@ -61,3 +61,5 @@ which has the same fields; or copy this list into a blank issue.
 ## Result
 - [ ] Works as daily driver / works with issues / does not work
 - Issues (with `journalctl -b -p err` excerpts):
+
+Record results in docs/hardware-matrix.md (everything is unverified until a real-hardware test passes).
