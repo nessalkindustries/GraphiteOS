@@ -83,6 +83,11 @@ while (($#)); do
   esac
 done
 [[ $EUID -eq 0 ]] || exec sudo "$0" "${ORIG_ARGS[@]}"
+# Install log: everything this run prints (never the passwords: they are read silently and never
+# echoed) also goes to a root-only file, copied to the installed system at the end
+# (/var/log/graphite-install.log) so a failed or odd install can be looked at later.
+INSTALL_LOG=${GRAPHITE_INSTALL_LOG:-/tmp/graphite-install.log}
+( umask 077; : > "$INSTALL_LOG" ) && exec > >(tee -a "$INSTALL_LOG") 2>&1
 [[ -d /sys/firmware/efi ]] || die "UEFI boot required (boot the ISO in UEFI mode)"
 [[ $PROFILE == full || $PROFILE == desktop ]] || die "--profile must be full or desktop"
 # decided before anything touches the disk: an unsigned repo needs the explicit developer exception
@@ -339,6 +344,34 @@ restore_dns() {
 # arch-chroot -r: keep the target's own resolv.conf (no bind mount of the live stub)
 ACH=(arch-chroot); arch-chroot -h 2>&1 | grep -qE '^ +-r ' && ACH+=(-r)
 achroot() { "${ACH[@]}" "$@"; }
+# Post-install verification, before the target is unmounted: bootloader entries, fstab, the user,
+# and the [graphite] repo's signature policy. Any failure stops with a clear message (the disk
+# is already written, so this says what is wrong instead of rebooting into a broken system).
+verify_install() {
+  local m=$1 user=$2 siglevel=$3 bad=() u
+  local cfg=$m/boot/grub/grub.cfg
+  [[ -s $cfg ]] && grep -q '^menuentry ' "$cfg" && grep -qE '^[[:space:]]+linux[[:space:]]+/vmlinuz-' "$cfg" || bad+=("GRUB menu has no boot entry ($cfg)")
+  [[ -s $m/boot/EFI/BOOT/BOOTX64.EFI ]] || bad+=("no removable UEFI loader (/boot/EFI/BOOT/BOOTX64.EFI)")
+  ls "$m"/boot/vmlinuz-* >/dev/null 2>&1 && ls "$m"/boot/initramfs-*.img >/dev/null 2>&1 || bad+=("no kernel or initramfs in /boot")
+  awk '!/^[[:space:]]*#/ && $2=="/"' "$m/etc/fstab" 2>/dev/null | grep -q . || bad+=("fstab has no / entry")
+  awk '!/^[[:space:]]*#/ && $2=="/boot"' "$m/etc/fstab" 2>/dev/null | grep -q . || bad+=("fstab has no /boot entry")
+  for u in $(awk '!/^[[:space:]]*#/ {print $1}' "$m/etc/fstab" 2>/dev/null | sed -n 's/^UUID=//p' | sort -u); do
+    blkid -U "$u" >/dev/null 2>&1 || bad+=("fstab names UUID $u, which no device has")
+  done
+  grep -q "^$user:" "$m/etc/passwd" || bad+=("user $user does not exist")
+  [[ -d $m/home/$user ]] || bad+=("/home/$user is missing")
+  if [[ $siglevel == Required ]]; then
+    sed -n '/^\[graphite\]/,/^\[/p' "$m/etc/pacman.conf" | grep -qE '^SigLevel = Required' || bad+=("[graphite] repo does not require signatures")
+  else
+    log "verify: [graphite] is an unsigned developer repo (allowed for test builds only)"
+  fi
+  if ((${#bad[@]})); then
+    printf 'verify: FAIL %s
+' "${bad[@]}" >&2
+    return 1
+  fi
+  log "verify: bootloader entries, kernel, fstab, user $user and the repo signature policy look right"
+}
 target_dns
 sed -e "s#file://$REPO_SRC#file:///var/lib/graphite/repo#" -e '/^CacheServer/d' "$CONF" > "$MNT/etc/pacman.conf"
 if [[ $GRAPHITE_SIGLEVEL != Required ]]; then
@@ -485,7 +518,10 @@ UNIT
   achroot "$MNT" systemctl enable graphite-selftest.service >/dev/null
 fi
 
+log "Verifying the installed system"
+verify_install "$MNT" "$USERNAME" "$GRAPHITE_SIGLEVEL" || die "post-install verification failed (see the lines above); the install log is $INSTALL_LOG"
 step "Finishing"
+install -Dm600 "$INSTALL_LOG" "$MNT/var/log/graphite-install.log" 2>/dev/null || log "note: could not copy the install log to the installed system"
 restore_dns
 sync
 finish_unmount
