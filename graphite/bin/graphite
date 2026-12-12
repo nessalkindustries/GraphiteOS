@@ -218,7 +218,20 @@ doctor() {
   check "grub-btrfsd running" 'systemctl is-active grub-btrfsd.service'
   check "power-profiles-daemon active" 'systemctl is-active power-profiles-daemon.service'
   check "timers: fstrim paccache reflector" 'systemctl is-enabled fstrim.timer paccache.timer reflector.timer'
-  check "sudo requires a password for wheel" '! grep -rqs NOPASSWD /etc/sudoers.d/10-graphite-wheel'
+  # sudoers files are root-only (0440 in a 0750 dir): as a normal user the old grep could not read
+  # them and always passed. Ask sudo itself instead: -k ignores cached credentials, -n never prompts,
+  # so "sudo -k -n true" only succeeds when a NOPASSWD rule applies to you.
+  if [[ -d ${GRAPHITE_LIVE_MARKER:-/run/archiso} ]]; then
+    echo "  note  live ISO: sudo is passwordless here by design (the installed system asks for your password)"
+  elif [[ $EUID -eq 0 ]]; then
+    check "sudo requires a password (no NOPASSWD rule in sudoers)" '! grep -rqsE "^[^#]*NOPASSWD" /etc/sudoers /etc/sudoers.d'
+  else
+    check "sudo requires a password (no NOPASSWD rule applies to you)" '! sudo -k -n true'
+  fi
+  local pol=${GRAPHITE_AGENT_POLICY:-/usr/share/polkit-1/actions/org.graphiteos.agent.policy}
+  if [[ -f $pol ]]; then
+    check "Graphite Agent changes need your password every time (polkit auth_admin)" 'grep -q "<allow_active>auth_admin</allow_active>" "$pol" && ! grep -qE "<allow_(any|inactive)>(yes|auth_self|auth_admin)" "$pol"'
+  fi
   # security and hardware defaults (docs/security-playbook.md, docs/nvidia.md)
   if pacman-conf --repo=graphite >/dev/null 2>&1; then
     check "[graphite] repo requires package signatures (SigLevel Required)" 'pacman-conf --repo=graphite SigLevel | grep -q Required'
