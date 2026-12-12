@@ -44,3 +44,18 @@ It writes only that file, needs a clean tree, and never runs tests or publishes.
 - Any promote and any release still needs Mathias's OK.
 
 Security fixes use the fast path in docs/security-playbook.md.
+
+## Before anything changes: lock and free space
+
+`graphite update` checks two things before the snapshot and before pacman, and stops with nothing
+changed if either fails:
+
+- **pacman lock** (`/var/lib/pacman/db.lck`): if pacman is running, wait for it. If no pacman is running,
+  the lock is left over from an interrupted run; `graphite update` does not delete it for you. Close any
+  other package tool or installer, then `sudo rm /var/lib/pacman/db.lck` and run the update again.
+  `graphite doctor` reports a stale lock and runs `pacman -Dk` (database consistency).
+- **free space**: at least 3 GiB on `/` (download + snapshot) and 200 MiB on `/boot` (kernel + initramfs).
+  Free space with `sudo paccache -rk1` or by deleting old snapshots (`graphite snapshots`,
+  `sudo snapper -c root delete N`).
+
+Test: `tests/update-preflight-check.sh`.
