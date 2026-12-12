@@ -104,8 +104,9 @@ pre_update_snapshot() {
   errf=$(mktemp)
   if snapn=$(sudo snapper -c root create -c number -p -d "graphite update $(date +%F_%H:%M)" 2>"$errf") && [[ $snapn =~ ^[0-9]+$ ]]; then
     # don't trust the number alone: the snapshot must really be in snapper's list
-    if sudo snapper -c root --csvout list --columns number 2>>"$errf" | tr -d ' 
-' | grep -qx -- "$snapn"; then
+    # (list captured first: with pipefail, grep -q exiting early could SIGPIPE the pipe and fail it)
+    local snaplist; snaplist=$(sudo snapper -c root --csvout list --columns number 2>>"$errf") || snaplist=""
+    if tr -d ' \r' <<<"$snaplist" | grep -x -- "$snapn" >/dev/null; then
       rm -f "$errf"
       PRE_SNAP=$snapn
       echo "--- pre-update snapshot: #$snapn verified (undo with: graphite rollback $snapn)"
@@ -290,6 +291,7 @@ protected_orphans() {
       [[ $pkg == $pat ]] && { echo "$pkg"; break; }
     done
   done < <(pacman -Qdtq 2>/dev/null)
+  return 0
 }
 
 doctor() {
