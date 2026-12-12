@@ -94,6 +94,7 @@ unhold_hypr() {   # drop the TEMPORARY IgnorePkg hold the 0.56-era installer wro
 # Without Snapper's root config (non-Btrfs installs) there is nothing to take: say so and go on.
 # With it, a failed snapshot STOPS the update before pacman runs (no undo point), unless the
 # caller passed --allow-no-snapshot. (GRAPHITE_SNAPPER_CONFIG only redirects the config check in tests.)
+PRE_SNAP=""
 pre_update_snapshot() {
   local allow=$1 snapn errf reason
   if ! command -v snapper >/dev/null || [[ ! -e ${GRAPHITE_SNAPPER_CONFIG:-/etc/snapper/configs/root} ]]; then
@@ -103,6 +104,7 @@ pre_update_snapshot() {
   errf=$(mktemp)
   if snapn=$(sudo snapper -c root create -c number -p -d "graphite update $(date +%F_%H:%M)" 2>"$errf") && [[ $snapn =~ ^[0-9]+$ ]]; then
     rm -f "$errf"
+    PRE_SNAP=$snapn
     echo "--- pre-update snapshot: #$snapn (undo with: graphite rollback $snapn)"
     return 0
   fi
@@ -156,6 +158,27 @@ update_preflight() {
   fi
 }
 
+# pacman -Syu failed part-way: say plainly where the system stands and how to get back.
+# Migrations and the last-update stamp are skipped; nothing is rolled back automatically.
+update_failed() {
+  {
+    echo
+    echo "graphite update: pacman FAILED. The update may be partly applied. Migrations were NOT run."
+    echo "What to do (docs/recovery.md):"
+    echo "  1. Read pacman's error above. Network/mirror errors: just run  graphite update  again."
+    echo "  2. Lock or database errors:  graphite doctor"
+    if [[ -n $PRE_SNAP ]]; then
+      echo "  3. To go back to the state before this update:  graphite rollback $PRE_SNAP   then reboot"
+      echo "     (if it does not boot, pick snapshot #$PRE_SNAP in the GRUB snapshots submenu)"
+    else
+      echo "  3. There is NO pre-update snapshot for this update, so graphite rollback cannot undo it."
+    fi
+    echo "  Do not reboot before the update finished or you rolled back: the kernel on /boot may not match."
+  } >&2
+  mkdir -p "$STATE_DIR"; date +%s > "$STATE_DIR/last-update-failed"
+  exit 1
+}
+
 update() {
   local yes=0 news=1 allow_no_snap=0
   while (($#)); do
@@ -179,7 +202,9 @@ update() {
   if pacman -Q graphite-keyring >/dev/null 2>&1; then
     sudo pacman -Sy --needed "${pacargs[@]:1}" graphite-keyring
   fi
-  sudo pacman "${pacargs[@]}"
+  if ! sudo pacman "${pacargs[@]}"; then
+    update_failed
+  fi
   date +%s > "$STATE_DIR/last-update"
   graphite-migrate
   # Hyprland may have crossed 0.57 in this update: make sure Graphite's hyprland.lua is in place
