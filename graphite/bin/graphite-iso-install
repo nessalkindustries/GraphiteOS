@@ -104,15 +104,40 @@ if ((! YES)); then
   [[ $c == yes ]] || die "aborted"
 fi
 
+# Kill processes that keep $MNT busy: chrooted into it (gpg-agent/dirmngr that pacman-key or pacman -U
+# start inside the chroot) or running with their working directory on it. Never kills this script.
+kill_mnt_procs() {
+  local pid r c
+  for pid in /proc/[0-9]*; do
+    [[ ${pid##*/} == "$$" || ${pid##*/} == "${BASHPID:-0}" ]] && continue
+    r=$(readlink "$pid/root" 2>/dev/null) || continue
+    c=$(readlink "$pid/cwd" 2>/dev/null) || c=
+    if [[ $r == "$MNT" || $r == "$MNT"/* || $c == "$MNT" || $c == "$MNT"/* ]]; then
+      kill -9 "${pid##*/}" 2>/dev/null
+    fi
+  done
+  return 0
+}
+# Last step: unmount the target and close LUKS. A chrooted helper left behind by the install
+# (gpg-agent) used to make "umount: target is busy" fail an otherwise finished install, so
+# kill leftovers and retry before giving up.
+finish_unmount() {
+  local i
+  for i in 1 2 3 4 5; do
+    kill_mnt_procs
+    umount -R "$MNT" 2>/dev/null && break
+    if ((i == 5)); then umount -R "$MNT"; return; fi
+    sleep 2
+  done
+  cryptsetup close cryptroot
+}
+
 # Release everything a previous (failed) run may still hold on $MNT / $DISK, so a retry
 # works without a reboot: processes chrooted into $MNT (gpg-agent from pacman-key...),
 # swap, mounts (recursively), and dm-crypt mappings (cryptroot or any crypt on the disk).
 _release_disk() {
-  local pid r p m
-  for pid in /proc/[0-9]*; do
-    r=$(readlink "$pid/root" 2>/dev/null) || continue
-    [[ $r == "$MNT" || $r == "$MNT"/* ]] && kill -9 "${pid##*/}" 2>/dev/null
-  done
+  local p m
+  kill_mnt_procs
   swapoff /dev/mapper/cryptroot 2>/dev/null
   for p in $(lsblk -lnpo NAME "$DISK" 2>/dev/null); do swapoff "$p" 2>/dev/null; done
   if findmnt -rn "$MNT" >/dev/null 2>&1 || findmnt -rnR "$MNT" >/dev/null 2>&1; then
@@ -420,7 +445,8 @@ fi
 
 step "Finishing"
 restore_dns
-sync; umount -R "$MNT"; cryptsetup close cryptroot
+sync
+finish_unmount
 trap - EXIT
 STEP=$((STEPS - 1)); step "Graphite installed on $DISK. Remove the ISO and reboot."
 echo "GRAPHITE-INSTALL: OK"
