@@ -61,3 +61,15 @@ sudo umount /mnt
 - grub-btrfs entries still exist after a rollback
 
 `--profile quick` is a shorter developer path: one install, one boot, and the core selftest. It does **not** verify snapshot boot or rollback. See [tests/README.md](../tests/README.md).
+
+## If graphite update fails part-way
+
+When `pacman -Syu` fails inside `graphite update`, it stops, skips migrations and prints:
+
+1. the pacman error to read (network or mirror errors: run `graphite update` again);
+2. `graphite doctor` for lock or database problems;
+3. the rollback command for this update's pre-update snapshot, `graphite rollback N`, then reboot. If the
+   system does not boot, choose snapshot N in the GRUB snapshot menu and roll back from there.
+
+Do not reboot a half-applied update unless you rolled back: the kernel on /boot (not snapshotted) may not
+match the modules on /. Test: `tests/update-recovery-check.sh`.
