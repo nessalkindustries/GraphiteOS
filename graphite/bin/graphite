@@ -200,6 +200,10 @@ doctor() {
     check "pipewire running" 'systemctl --user is-active pipewire.service'
   fi
   check "theme files generated" "test -f $HOME/.config/graphite/current/hyprland.conf"
+  # informational only (does not fail doctor): members of the docker group are root without a password
+  if id -nG 2>/dev/null | tr ' ' '\n' | grep -qx docker; then
+    echo "  note  you are in the docker group: that is root without a password (remove with: sudo gpasswd -d $USER docker)"
+  fi
   return $fail
 }
 

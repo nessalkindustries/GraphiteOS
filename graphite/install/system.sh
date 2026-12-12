@@ -12,7 +12,14 @@ if ((! LIVE)); then
   enable graphite-firewall.service power-profiles-daemon.service bluetooth.service
   enable fstrim.timer paccache.timer reflector.timer fwupd-refresh.timer
   [[ $PROFILE == full ]] && enable docker.service
-  for g in gamemode docker realtime; do usermod -aG "$g" "$TARGET_USER" 2>/dev/null || true; done   # one call per group: a missing group (docker on the desktop profile) must not skip the rest
+  for g in gamemode realtime; do usermod -aG "$g" "$TARGET_USER" 2>/dev/null || true; done   # one call per group: a missing group must not skip the rest
+  # docker group = root without a password (it bypasses the sudo password), so it is opt-in:
+  # --docker-group / GRAPHITE_DOCKER_GROUP=1. Re-runs never remove an existing membership.
+  if ((DOCKER_GROUP)); then
+    usermod -aG docker "$TARGET_USER" 2>/dev/null || warn "could not add $TARGET_USER to the docker group (is docker installed?)"
+  elif id -nG "$TARGET_USER" 2>/dev/null | tr ' ' '\n' | grep -qx docker; then
+    log "$TARGET_USER is already in the docker group (kept; remove with: sudo gpasswd -d $TARGET_USER docker)"
+  fi
 
   # Snapper (root config) for the Graphite Btrfs layout: / is subvol @ and
   # /.snapshots is the separately mounted @snapshots subvolume.

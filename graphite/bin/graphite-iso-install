@@ -8,11 +8,11 @@
 # Usage: graphite-iso-install --disk /dev/vda --user NAME [--password PW]
 #          [--luks-pass PW] [--hostname graphite] [--timezone Area/City]
 #          [--locale en_US.UTF-8] [--keymap us] [--profile full|desktop]
-#          [--nvidia] [--serial-console] [--selftest FILE] [--yes]
+#          [--nvidia] [--docker-group] [--serial-console] [--selftest FILE] [--yes]
 #          [--password-file F] [--luks-pass-file F]   (first line of F; keeps secrets out of ps)
 set -Eeuo pipefail
 DISK=""; USERNAME=""; PASSWORD=""; LUKS_PASS=""; HOSTNAME_="graphite"
-TZ_="UTC"; LOCALE="en_US.UTF-8"; KEYMAP="us"; PROFILE="full"; NVIDIA=0
+TZ_="UTC"; LOCALE="en_US.UTF-8"; KEYMAP="us"; PROFILE="full"; NVIDIA=0; DOCKER_GROUP=0
 SERIAL=0; SELFTEST=""; YES=0
 GRAPHITE_SRC=${GRAPHITE_SRC:-/opt/graphite}
 REPO_SRC=${REPO_SRC:-/opt/graphite-repo}
@@ -59,6 +59,7 @@ while (($#)); do
     --keymap) KEYMAP=$2; shift 2 ;;
     --profile) PROFILE=$2; shift 2 ;;
     --nvidia) NVIDIA=1; shift ;;
+    --docker-group) DOCKER_GROUP=1; shift ;;
     --serial-console) SERIAL=1; shift ;;
     --selftest) SELFTEST=$2; shift 2 ;;
     --yes) YES=1; shift ;;
@@ -316,6 +317,7 @@ fi
 step "User account and locale"
 ARGS=(--user "$USERNAME" --profile "$PROFILE")
 ((NVIDIA)) && ARGS+=(--nvidia)
+((DOCKER_GROUP)) && ARGS+=(--docker-group)
 achroot "$MNT" useradd -m -G wheel -s /bin/bash "$USERNAME"
 printf '%s:%s\n' "$USERNAME" "$PASSWORD" | achroot "$MNT" chpasswd
 achroot "$MNT" passwd -l root >/dev/null
