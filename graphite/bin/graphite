@@ -204,11 +204,22 @@ update() {
   unhold_hypr
   local pacargs=(-Syu)
   ((yes)) && pacargs+=(--noconfirm)
-  # new or rotated repo keys must be in the keyring before packages signed with them
-  # arrive (same pattern as archlinux-keyring); it is part of the same -Syu below
+  # New or rotated repo keys must be in the keyring before packages signed with them arrive
+  # (pacman checks every signature before a transaction installs anything, so a key can't come
+  # in the same transaction). One database refresh for the whole update: the keyrings first
+  # (archlinux-keyring and graphite-keyring, whichever are installed), then -Su against the SAME
+  # databases with no second -y, so nothing else is installed from a different sync (no partial
+  # upgrade). If either step fails, update_failed explains where things stand.
   drop_graphite_sync_db
-  if pacman -Q graphite-keyring >/dev/null 2>&1; then
-    sudo pacman -Sy --needed "${pacargs[@]:1}" graphite-keyring
+  local k keyrings=()
+  for k in archlinux-keyring graphite-keyring; do
+    pacman -Q "$k" >/dev/null 2>&1 && keyrings+=("$k")
+  done
+  if ((${#keyrings[@]})); then
+    if ! sudo pacman -Sy --needed "${pacargs[@]:1}" "${keyrings[@]}"; then
+      update_failed
+    fi
+    pacargs[0]=-Su
   fi
   if ! sudo pacman "${pacargs[@]}"; then
     update_failed

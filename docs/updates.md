@@ -62,3 +62,11 @@ changed if either fails:
   `sudo snapper -c root delete N`).
 
 Test: `tests/update-preflight-check.sh`.
+
+## Keyrings and partial upgrades
+
+`graphite update` refreshes the package databases once. It first updates the keyrings that are
+installed (`archlinux-keyring`, `graphite-keyring`) with `pacman -Sy --needed`, then runs `pacman -Su`
+against the same databases, with no second refresh. pacman checks every signature before it installs
+anything, so a new or rotated key has to land before the packages signed with it. If the keyring step
+fails, the update stops there. Test: `tests/update-keyring-check.sh`.
