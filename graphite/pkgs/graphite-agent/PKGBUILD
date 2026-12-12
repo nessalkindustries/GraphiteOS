@@ -13,7 +13,7 @@
 # `graphite-agent setup-model` is the repair/fallback. graphite-llm.service: user unit, never enabled.
 pkgname=graphite-agent
 pkgver=0.6.0
-pkgrel=2
+pkgrel=3
 pkgdesc="Graphite Agent: offline assistant (llama.cpp, local Qwen model, notes, safe changes, voice)"
 arch=(any)
 url="https://github.com/nessalkindustries/GraphiteOS"
