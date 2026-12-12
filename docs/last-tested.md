@@ -55,3 +55,24 @@ Cause: PR #57 (8c57c5c) put `remote_update_checks "$pre"` inside `common_checks(
 later, so with `set -u` the selftest exits. The harness then waited for ALL DONE. boot-1.log had no new output
 after 08:31:11 and the disk had no writes after 09:18:48, so the run was stopped at 09:39 EST. No retry.
 The test script bug is not fixed yet.
+
+### VM run 5, 2026-12-12: FAIL (1 smoke failure; selftest fix from #69 confirmed)
+
+Harness from main 273daa0 (includes the #69 selftest fix). Same ISO as run 4 (rebuilt from 942ff15, sha256
+`35dd569a617115df2c306f86f61583b89a269aa043d17eb23583c9fbbfc1b1e8`), harness serves tests/selftest.sh from the
+checkout. QEMU quick run, `--overlay-installer --checks core,desktop,repo,update,agent,gpu,installer`.
+Logs: /workspace/h2-vm/run5.log and /workspace/h2-vm/harness-run5/.
+
+| Part | Result |
+|---|---|
+| installer (live checks: NetworkManager, offline preflight, failure cleanup, reset) | PASS |
+| Install, including step 11/12 "Finishing" (umount) | PASS: `GRAPHITE-INSTALL: OK` in 2314 s, no "target is busy" |
+| core + repo (selftest) | PASS: the #69 fix works; "[graphite] remote server listed first" ok, no unbound variable |
+| update | PASS: `graphite update` ok, pulled the newer graphite-config from the remote repo, keyring at the remote version, `pacman -Syu` ok, labelled pre-update snapshot |
+| desktop (Hyprland, first boot, bar, terminal, fetch, network, GL, launcher, notifications) | 1 FAIL: "launcher opened on the first try (attempts: 2)". Attempt 1 did not map the launcher (isOpen=false); the retry opened it, and "launcher opens" and "launcher closes" passed. The smoke test retries because a dispatch can be lost under TCG, but still requires the first attempt to succeed. |
+| agent | PASS |
+| gpu | PASS (virtual GPU; NVIDIA plans checked from fixtures) |
+| installer GUI smoke | PASS |
+| Overall | `RESULT: FAIL (all-done=True, failures=1)` |
+
+Selftest: 44 ok. Smoke: 64 ok, 1 FAIL. No hang. No retry.
