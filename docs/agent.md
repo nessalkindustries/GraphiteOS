@@ -228,3 +228,11 @@ $XDG_RUNTIME_DIR/graphite-llm/key (file 0600, folder 0700) and passes it with --
 the key is never on a command line. The agent sends it as a Bearer header. Other users and
 processes on the computer get HTTP 401. Only /health stays open (it shows nothing private).
 Test: tests/llm-auth-check.sh.
+
+## Privacy lock: local only
+
+The Grok tier is off by default. To make sure nothing ever goes to a cloud, whatever a user sets,
+an admin can create `/etc/graphite/agent-local-only` (`sudo touch /etc/graphite/agent-local-only`).
+While it exists, `graphite-agent cloud on` is refused, every answer stays on the local model (the
+panel says why), and `graphite-agent cloud status --json` shows `"blocked": true`. Remove the file to
+lift it. Test: `tests/agent-local-only-check.sh`.
