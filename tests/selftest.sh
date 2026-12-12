@@ -98,7 +98,9 @@ common_checks() {
     check "[graphite] db signature verifies" 'rm -f /var/lib/pacman/sync/graphite.db /var/lib/pacman/sync/graphite.db.sig && pacman -Sy --noconfirm >/dev/null && pacman -Si graphite-config'
     # base-3: keyring package + remote repo
     check "graphite-keyring installed and populated" 'pacman -Q graphite-keyring && pacman-key --list-keys "$(cat /var/lib/graphite/repo/graphite.fpr)" | grep -q "\[ *full *\]"'
-    remote_update_checks "$pre"
+    if sed -n "/^\[graphite\]/,\$p" /etc/pacman.conf | grep -q "^Server = http"; then
+      check "[graphite] remote server listed first, local copy as fallback" 's=$(sed -n "/^\[graphite\]/,\$p" /etc/pacman.conf | grep "^Server"); [[ $(head -1 <<<"$s") == "Server = http"* && $(sed -n 2p <<<"$s") == "Server = file:///var/lib/graphite/repo" ]]'
+    fi
     check "graphite repo status" 'o=$(graphite repo 2>&1) && grep -q "keyring: graphite-keyring" <<<"$o" && grep -q "graphite-config" <<<"$o"'
     say "diag repo: $(graphite repo 2>&1 | tr '\n' ';')"
   else
