@@ -980,6 +980,11 @@ def stream_chat(messages, tools, out, ctx=None, extra=None, cloud=None):
 # history is never sent. A cloud error, no network or the daily request cap -> the local model
 # answers. The key is never logged, printed, stored in the db or passed on a command line.
 CLOUD_URL = os.environ.get("GRAPHITE_AGENT_CLOUD_URL", "https://api.x.ai/v1")
+# Privacy lock: while this root-owned file exists, nothing goes to any cloud, whatever the user's
+# cloud setting says (sudo touch /etc/graphite/agent-local-only). Only an admin can lift it.
+LOCAL_ONLY_FILE = os.environ.get("GRAPHITE_AGENT_LOCAL_ONLY_FILE", "/etc/graphite/agent-local-only")
+def local_only():
+    return os.path.exists(LOCAL_ONLY_FILE)
 CLOUD_MODEL = "grok-4.7"                 # default; `graphite-agent cloud model NAME`
 CLOUD_CAP = 50                           # cloud requests per day (a question uses 1-4)
 CLOUD_TIMEOUT = 60                       # s without data from the cloud -> local
@@ -1081,6 +1086,8 @@ def key_forget():
 
 def cloud_backend(store, noted):
     """(Cloud or None, why it is local) for one question."""
+    if local_only():
+        return None, "cloud use is blocked on this computer (" + LOCAL_ONLY_FILE + ")"
     if store.pref("cloud", "off") != "on":
         return None, None
     if noted and store.pref("cloud_notes", "off") != "on":
@@ -2349,8 +2356,9 @@ def cloud_status(db):
     """Everything about the Grok tier except the key itself."""
     key, where = key_load()
     if not db:
-        return {"enabled": False, "key": where if key else "none"}
-    return {"enabled": db.pref("cloud", "off") == "on", "key": where if key else "none",
+        return {"enabled": False, "blocked": local_only(), "key": where if key else "none"}
+    return {"enabled": db.pref("cloud", "off") == "on" and not local_only(), "blocked": local_only(),
+            "key": where if key else "none",
             "model": db.pref("cloud_model", CLOUD_MODEL), "cap": int(db.pref("cloud_cap", str(CLOUD_CAP))),
             "used_today": db.cloud_used(), "share_notes": db.pref("cloud_notes", "off") == "on",
             "share_files": db.pref("cloud_files", "off") == "on",
@@ -2366,6 +2374,9 @@ def cloud_cmd(args):
         print(msg, file=sys.stderr if rc else sys.stdout)
         return rc
     if cmd == "on":
+        if local_only():
+            return say(f"Cloud use is blocked on this computer by an administrator ({LOCAL_ONLY_FILE}); "
+                       "everything stays local.", 1)
         if not key_load()[0]:
             return say("Add your xAI API key first: graphite-agent cloud key (reads it from stdin)", 1)
         db.set_pref("cloud", "on")
