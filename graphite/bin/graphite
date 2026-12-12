@@ -104,7 +104,9 @@ pre_update_snapshot() {
   errf=$(mktemp)
   if snapn=$(sudo snapper -c root create -c number -p -d "graphite update $(date +%F_%H:%M)" 2>"$errf") && [[ $snapn =~ ^[0-9]+$ ]]; then
     # don't trust the number alone: the snapshot must really be in snapper's list
-    if sudo snapper -c root --csvout list --columns number 2>>"$errf" | tr -d ' ' | grep -qx -- "$snapn"; then
+    # (list captured first: with pipefail, grep -q exiting early could SIGPIPE the pipe and fail it)
+    local snaplist; snaplist=$(sudo snapper -c root --csvout list --columns number 2>>"$errf") || snaplist=""
+    if tr -d ' \r' <<<"$snaplist" | grep -x -- "$snapn" >/dev/null; then
       rm -f "$errf"
       PRE_SNAP=$snapn
       echo "--- pre-update snapshot: #$snapn verified (undo with: graphite rollback $snapn)"
@@ -196,6 +198,8 @@ update() {
   # there is no separate code channel: pacman is the only updater.
   update_preflight
   pre_update_snapshot "$allow_no_snap"
+  local orph; orph=$(protected_orphans | tr '\n' ' ')
+  [[ -n $orph ]] && echo "--- note: protected system package(s) marked as removable orphans: $orph(keep them with: sudo pacman -D --asexplicit $orph)"
   # Graphite <= 0.3.0-25 held the Hyprland 0.56 stack (hyprland.conf); the Lua port lifts it
   unhold_hypr
   local pacargs=(-Syu)
@@ -274,6 +278,22 @@ rollback() {
   echo "Reboot to use it. Delete the old root later with: btrfs subvolume delete (via subvolid=5 mount)."
 }
 
+# Protected system packages (/usr/share/graphite/protected-packages, one glob per line; the
+# Graphite Agent uses the same list): print those that are dependency orphans, which
+# 'pacman -Rns $(pacman -Qdtq)' would remove.
+protected_orphans() {
+  local list=${GRAPHITE_PROTECTED_FILE:-/usr/share/graphite/protected-packages} pkg pat
+  [[ -r $list ]] || return 0
+  mapfile -t pats < <(grep -v '^[[:space:]]*\(#\|$\)' "$list")
+  while read -r pkg; do
+    for pat in "${pats[@]}"; do
+      # shellcheck disable=SC2053  # glob match on purpose
+      [[ $pkg == $pat ]] && { echo "$pkg"; break; }
+    done
+  done < <(pacman -Qdtq 2>/dev/null)
+  return 0
+}
+
 doctor() {
   local fail=0
   check() { if eval "$2" >/dev/null 2>&1; then printf '  ok    %s\n' "$1"; else printf '  FAIL  %s\n' "$1"; fail=1; fi; }
@@ -303,6 +323,7 @@ doctor() {
   if pacman-conf --repo=graphite >/dev/null 2>&1; then
     check "[graphite] repo requires package signatures (SigLevel Required)" 'pacman-conf --repo=graphite SigLevel | grep -q Required'
   fi
+  check "no protected system package is a removable orphan (pacman -Qdtq)" '[[ -z $(protected_orphans) ]]'
   check "no stale pacman database lock" '! { [[ -e /var/lib/pacman/db.lck ]] && ! pgrep -x pacman; }'
   check "pacman database consistent (pacman -Dk)" 'pacman -Dk'
   check "at least 2 GiB free on /" '[[ $(df --output=avail -B1 / | tail -1 | tr -d " ") -ge 2147483648 ]]'

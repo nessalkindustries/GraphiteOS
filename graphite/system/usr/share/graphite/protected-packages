@@ -1,0 +1,46 @@
+# GraphiteOS protected system packages: one shell glob per line.
+# The Graphite Agent (graphite-agent and its root helper) never installs, upgrades or removes these,
+# and graphite doctor / graphite update warn when one is a dependency orphan that
+# 'pacman -Rns $(pacman -Qdtq)' would remove. The agent and helper also keep a built-in copy and use
+# the union of both, so a missing or edited file can never make them weaker (tests/protected-check.sh).
+base
+base-devel
+linux*
+*-firmware
+*-ucode
+systemd*
+glibc
+pacman*
+sudo
+grub*
+efibootmgr
+mkinitcpio*
+btrfs-progs
+snapper
+snap-pac
+networkmanager
+hyprland*
+quickshell
+python
+llama-cpp
+ggml*
+mesa
+pipewire*
+wireplumber
+polkit*
+dbus*
+filesystem
+bash
+coreutils
+archlinux-keyring
+graphite*
+xdg-desktop-portal*
+sddm
+greetd*
+plymouth
+cryptsetup
+lvm2
+util-linux
+shadow
+pam
+nvidia*

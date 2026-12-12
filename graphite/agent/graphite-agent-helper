@@ -22,6 +22,24 @@ PROTECTED = re.compile(r"^(base|base-devel|linux.*|.*-firmware|.*-ucode|systemd.
                        r"pipewire.*|wireplumber|polkit.*|dbus.*|filesystem|bash|coreutils|"
                        r"archlinux-keyring|graphite.*|xdg-desktop-portal.*|sddm|greetd.*|plymouth|"
                        r"cryptsetup|lvm2|util-linux|shadow|pam|nvidia.*)$")
+
+PROTECTED_FILE = os.environ.get("GRAPHITE_PROTECTED_FILE", "/usr/share/graphite/protected-packages")
+def protected_from_file(path, builtin, need_root=False):
+    """The shared list (one glob per line) OR'd with the built-in copy: the file can only add."""
+    import fnmatch
+    try:
+        st = os.stat(path)
+        if need_root and (st.st_uid != 0 or st.st_mode & 0o022):
+            return builtin                    # only a root-owned, not group/other-writable file
+        with open(path) as f:
+            pats = [l.strip() for l in f if l.strip() and not l.lstrip().startswith("#")]
+    except OSError:
+        return builtin
+    if not pats:
+        return builtin
+    extra = "|".join("(?:" + fnmatch.translate(p) + ")" for p in pats)
+    return re.compile("(?:" + builtin.pattern + ")|" + extra)
+PROTECTED = protected_from_file(PROTECTED_FILE, PROTECTED, need_root=True)
 PKG_NAME = re.compile(r"[a-z0-9@_+][a-z0-9@._+-]{0,63}")
 MIN_FREE = 2 << 30                      # bytes free on / before installing anything
 os.environ.update(PATH="/usr/bin:/usr/sbin", LC_ALL="C")
