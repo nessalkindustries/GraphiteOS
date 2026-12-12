@@ -13,7 +13,8 @@
 # Build environment pin (docs/reproducible-builds.md): the container image is pinned by digest
 #   (GRAPHITE_IMAGE) and archiso by version (GRAPHITE_ARCHISO, installed from the Arch Linux Archive).
 #   With GRAPHITE_SNAPSHOT set, the container's own packages also come from that archive day.
-# Signed repo (docs/package-repo.md): GRAPHITE_SIGN_KEY=<gpg key id> signs packages + db.
+# Signed repo (docs/package-repo.md): GRAPHITE_SIGN_KEY=<gpg key id> signs packages + db, and the
+#   ISO checksum file (out/<iso>.sha256.asc, docs/verify-iso.md).
 # GRAPHITE_REPO_URL: remote [graphite] mirror (e.g. https://download.graphiteos.org/repo/$arch) that
 #   installed systems update from; only used with a signed repo. Empty = local repo only.
 # PKGCACHE (default /var/cache/graphite-pkg) is shared with the container so
@@ -128,4 +129,10 @@ mkarchiso -v -w "$WORK" -o "$OUT" "$PROFILE"
 ISO=$(ls -t "$OUT"/*.iso | head -1)
 cp "$WORK/iso/graphite/pkglist.x86_64.txt" "$OUT/build-packages.txt" 2>/dev/null || true
 (cd "$OUT" && sha256sum "$(basename "$ISO")" > "$(basename "$ISO").sha256")
+# signed build (GRAPHITE_SIGN_KEY): detached signature of the checksum file with the repo signing key,
+# plus the public key next to it. Users verify with tools/verify-iso.sh (docs/verify-iso.md).
+if [ -n "$GRAPHITE_SIGN_KEY" ]; then
+  ./tools/sign-checksums.sh "$OUT/$(basename "$ISO").sha256"
+  cp "$OUT/graphite-repo/graphite.pub" "$OUT/graphite.pub"
+fi
 ls -lh "$OUT"/*.iso; cat "$OUT/build-info.txt"
