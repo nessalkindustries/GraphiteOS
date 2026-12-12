@@ -5,7 +5,7 @@ After=network-online.target graphite-home.service
 Wants=network-online.target
 [Service]
 Type=oneshot
-ExecStart=/usr/bin/bash -c 'url=$(sed -n "s/.*graphite\.autorun=\\([^ ]*\\).*/\\1/p" /proc/cmdline); curl -fsSL --retry 20 --retry-connrefused --retry-delay 3 -o /tmp/autorun.sh "$url" && bash /tmp/autorun.sh'
+ExecStart=/usr/bin/bash -c 'url=$(sed -n "s/.*graphite\.autorun=\\([^ ]*\\).*/\\1/p" /proc/cmdline); curl -fsSL --proto =http,https --proto-redir =http,https --retry 20 --retry-connrefused --retry-delay 3 -o /tmp/autorun.sh "$url" && bash /tmp/autorun.sh'
 StandardOutput=journal+console
 StandardError=journal+console
 TimeoutStartSec=infinity
