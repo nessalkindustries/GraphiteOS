@@ -11,17 +11,20 @@ GRAPHITE_PATH=${GRAPHITE_PATH:-$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)}
 export GRAPHITE_PATH
 TARGET_USER=${SUDO_USER:-}
 LIVE=0; PACKAGES=1; NVIDIA=0; PROFILE=full; REPO=""
+DOCKER_GROUP=${GRAPHITE_DOCKER_GROUP:-0}   # 1 = add the user to the docker group (root-equivalent; opt-in)
 ORIG_ARGS=("$@")
 
 usage() {
   cat <<USAGE
 Usage: install.sh [--user NAME] [--profile full|desktop] [--repo DIR] [--nvidia]
-                  [--no-packages] [--live]
+                  [--no-packages] [--live] [--docker-group]
   --user NAME      user whose ~/.config gets the Graphite defaults (default: \$SUDO_USER)
   --profile        full (desktop + gaming + dev, default) or desktop
   --repo DIR       local [graphite] repo to add to pacman.conf if not configured
                    (default: /var/lib/graphite/repo or /opt/graphite-repo if present)
   --nvidia         also install graphite-nvidia
+  --docker-group   add the user to the docker group (opt-in: members of it are root without a
+                   password; also GRAPHITE_DOCKER_GROUP=1). Existing memberships are kept.
   --no-packages    skip pacman (configure only)
   --live           live-ISO mode: user configs only
 USAGE
@@ -35,6 +38,7 @@ while (($#)); do
     --live) LIVE=1; PACKAGES=0; shift ;;
     --no-packages) PACKAGES=0; shift ;;
     --nvidia) NVIDIA=1; shift ;;
+    --docker-group) DOCKER_GROUP=1; shift ;;
     -h|--help) usage; exit 0 ;;
     *) echo "unknown option: $1" >&2; usage >&2; exit 1 ;;
   esac
@@ -49,7 +53,7 @@ fi
 [[ -n $TARGET_USER ]] || { echo "error: no target user (use --user NAME)" >&2; exit 1; }
 id "$TARGET_USER" >/dev/null 2>&1 || { echo "error: user '$TARGET_USER' does not exist" >&2; exit 1; }
 TARGET_HOME=$(getent passwd "$TARGET_USER" | cut -d: -f6)
-export TARGET_USER TARGET_HOME LIVE PACKAGES NVIDIA PROFILE REPO
+export TARGET_USER TARGET_HOME LIVE PACKAGES NVIDIA PROFILE REPO DOCKER_GROUP
 
 # shellcheck source=SCRIPTDIR/install/helpers.sh
 source "$GRAPHITE_PATH/install/helpers.sh"

@@ -5,7 +5,7 @@ The palette is graphite and dark grey with a single teal accent (`#5eead4`).
 
 Graphite has two install paths, and both come from one source tree, `graphite/`:
 1. **ISO.** The archiso profile in this repo embeds `graphite/` at `/opt/graphite`. The live session is set up by `install.sh --live`. `sudo graphite-iso-install` runs archinstall, copies `/opt/graphite` into the new system and runs `install.sh` there.
-2. **Install script on top of Arch.** Run `sudo ./graphite/install.sh --user "$USER"` from a checkout. `graphite/boot.sh` is the future `curl | bash` bootstrap. It is a stub for now because the repo is private.
+2. **Install script on top of Arch.** Run `sudo ./graphite/install.sh --user "$USER"` from a checkout. Your user is not added to the `docker` group (members of it are root without a password); pass `--docker-group` if you want it. Re-running never removes an existing membership. `graphite/boot.sh` is the future `curl | bash` bootstrap. It is a stub for now because the repo is private.
 
 ## Layout
 | Path | Purpose |
