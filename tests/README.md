@@ -85,6 +85,7 @@ tests/harness-check.sh          # argument parsing, check groups, package-inject
 tests/docker-group-check.sh     # installer adds the docker group only with --docker-group; keeps existing members
 tests/agent-check.sh            # graphite-agent unit tests
 tests/update-snapshot-check.sh  # graphite update stops when the pre-update snapshot fails; --allow-no-snapshot overrides
+tests/update-preflight-check.sh # graphite update stops on a pacman lock or low free space on / or /boot, before snapshot and pacman
 tests/repo-sync-pair-check.sh   # [graphite] db+sig pair / mixed-pair workaround
 tests/iso-sign-check.sh         # ISO checksum signing + verification with throwaway keys (no VM, no real key)
 tests/chroot-build-check.sh      # real makepkg build in an Arch chroot (integration part runs only if the chroot exists)

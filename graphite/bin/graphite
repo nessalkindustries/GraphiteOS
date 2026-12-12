@@ -17,7 +17,8 @@ Graphite command center ($(cat "$GRAPHITE_PATH/VERSION" 2>/dev/null || echo dev)
 Usage: graphite <command> [args]
   update [--yes] [--no-news] [--allow-no-snapshot]
                              Arch news check -> snapshot -> pacman -Syu -> migrations -> pacnew report
-                             (stops if the pre-update snapshot fails; --allow-no-snapshot overrides)
+                             (stops if the pre-update snapshot fails; --allow-no-snapshot overrides;
+                              stops first on a pacman lock or low free space on / or /boot)
   repo                        [graphite] repo status: servers, signature policy, trusted keys
   migrate [--pending]         run (or list) pending migrations for this user
   bar [status|quickshell|waybar]  which bar runs: Quickshell (default) or Waybar (opt-out)
@@ -119,6 +120,42 @@ pre_update_snapshot() {
   exit 1
 }
 
+# Before anything changes: no pacman lock and enough free space for the download, the snapshot
+# and a new kernel. Nothing is deleted here; the messages say what to do.
+# (GRAPHITE_PACMAN_LOCK / GRAPHITE_BOOT_DIR redirect the paths in tests only.)
+update_preflight() {
+  local lock=${GRAPHITE_PACMAN_LOCK:-/var/lib/pacman/db.lck} boot=${GRAPHITE_BOOT_DIR:-/boot}
+  local min=${GRAPHITE_UPDATE_MIN_FREE_MB:-3072} bootmin=${GRAPHITE_UPDATE_MIN_BOOT_MB:-200} avail
+  if [[ -e $lock ]]; then
+    if pgrep -x pacman >/dev/null 2>&1; then
+      echo "graphite update: pacman is already running (another update or install). Nothing was changed; wait for it to finish, then try again." >&2
+      exit 1
+    fi
+    {
+      echo "graphite update: pacman's database lock exists ($lock), but no pacman is running."
+      echo "It is left over from an interrupted pacman run. Nothing was changed."
+      echo "If no other package tool or installer is open, remove it with:  sudo rm $lock"
+      echo "then run graphite update again (graphite doctor also checks the package database)."
+    } >&2
+    exit 1
+  fi
+  avail=$(df --output=avail -m / 2>/dev/null | tail -1 | tr -d ' ')
+  if [[ $avail =~ ^[0-9]+$ ]] && ((avail < min)); then
+    {
+      echo "graphite update: only $avail MiB free on / (need at least $min MiB for the download and the snapshot). Nothing was changed."
+      echo "Free space with: sudo paccache -rk1   (old package versions),  graphite snapshots + sudo snapper -c root delete N"
+    } >&2
+    exit 1
+  fi
+  if mountpoint -q "$boot" 2>/dev/null; then
+    avail=$(df --output=avail -m "$boot" 2>/dev/null | tail -1 | tr -d ' ')
+    if [[ $avail =~ ^[0-9]+$ ]] && ((avail < bootmin)); then
+      echo "graphite update: only $avail MiB free on $boot (kernels + initramfs need at least $bootmin MiB). Nothing was changed. Remove unused kernels (e.g. linux-zen) or old files on $boot first." >&2
+      exit 1
+    fi
+  fi
+}
+
 update() {
   local yes=0 news=1 allow_no_snap=0
   while (($#)); do
@@ -130,6 +167,7 @@ update() {
   ((news)) && news_check "$yes"
   # Graphite's own code arrives as the graphite-config package from [graphite];
   # there is no separate code channel: pacman is the only updater.
+  update_preflight
   pre_update_snapshot "$allow_no_snap"
   # Graphite <= 0.3.0-25 held the Hyprland 0.56 stack (hyprland.conf); the Lua port lifts it
   unhold_hypr
@@ -236,6 +274,8 @@ doctor() {
   if pacman-conf --repo=graphite >/dev/null 2>&1; then
     check "[graphite] repo requires package signatures (SigLevel Required)" 'pacman-conf --repo=graphite SigLevel | grep -q Required'
   fi
+  check "no stale pacman database lock" '! { [[ -e /var/lib/pacman/db.lck ]] && ! pgrep -x pacman; }'
+  check "pacman database consistent (pacman -Dk)" 'pacman -Dk'
   check "at least 2 GiB free on /" '[[ $(df --output=avail -B1 / | tail -1 | tr -d " ") -ge 2147483648 ]]'
   local gen; gen=$(graphite-gpu nvidia-support 2>/dev/null) || true
   check "NVIDIA driver matches the GPU (open driver only on Turing or newer)" '! { [[ $gen == legacy ]] && pacman -Q nvidia-open nvidia-open-dkms 2>/dev/null | grep -q .; }'
