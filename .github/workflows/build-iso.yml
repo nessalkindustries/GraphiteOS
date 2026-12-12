@@ -1,6 +1,8 @@
 # Reproducible ISO build + checksums. Manual trigger only (Actions tab -> "Build ISO" -> Run workflow):
 # no push/PR/schedule triggers, so it never runs (or costs minutes) on its own.
 # Builds unsigned: the repo signing key never leaves the maintainer's machine (docs/package-repo.md).
+# To sign a CI build: download the graphite-checksums artifact and run
+#   GRAPHITE_SIGN_KEY=<fingerprint> tools/sign-checksums.sh SHA256SUMS      (docs/verify-iso.md)
 # Output: workflow artifacts (ISO + SHA256SUMS + build-info + package list) and the checksums in
 # the run summary. Nothing is published as a GitHub release.
 name: Build ISO
@@ -83,8 +85,10 @@ jobs:
           name: graphite-checksums
           path: |
             out/SHA256SUMS
+            out/SHA256SUMS.asc
             out/build-info.txt
             out/build-packages.txt
+          if-no-files-found: warn
           retention-days: 30
       - uses: actions/upload-artifact@v4
         if: inputs.upload_iso

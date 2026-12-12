@@ -20,6 +20,7 @@ Every build writes:
 - `out/build-info.txt`: commit, SOURCE_DATE_EPOCH, snapshot, archiso version, container image, signing key (also embedded in the ISO at `/opt/graphite/build-info.txt`)
 - `out/build-packages.txt`: exact package list in the ISO
 - `out/<iso>.sha256`
+- with `GRAPHITE_SIGN_KEY` set: `out/<iso>.sha256.asc` (detached signature of the checksum file) and `out/graphite.pub`; users verify with `tools/verify-iso.sh` (docs/verify-iso.md)
 
 ## Checking a release
 Rebuild with the values from `build-info.txt` and compare the `.sha256`. If they differ,
@@ -61,7 +62,7 @@ The four random-ID files are also a privacy issue: today every live boot of one 
 
 The run summary shows `build-info.txt` and `SHA256SUMS` (the ISO plus every Graphite package). These
 are also uploaded as the `graphite-checksums` artifact (30 days). The CI build is **unsigned**
-because the repo signing key never goes to GitHub. Signed builds and publishing stay local
+because the repo signing key never goes to GitHub. Signed builds and publishing stay local (a CI `SHA256SUMS` can be signed locally: docs/verify-iso.md)
 (docs/package-repo.md). Nothing is published as a GitHub release.
 `tests/ci-check.sh` enforces manual-only triggers, a read-only token, and no secrets or releases in
 every workflow.
