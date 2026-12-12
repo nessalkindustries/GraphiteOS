@@ -21,6 +21,10 @@ cat > "$T/bin/snapper" <<'S'
 #!/bin/sh
 echo "snapper $*" >> "$STUB_LOG"
 if [ "${SNAPPER_FAIL:-0}" = 1 ]; then echo "Creating snapshot failed: No space left on device" >&2; exit 1; fi
+case " $* " in *" list "*)
+  [ "${SNAPPER_LIST_FAIL:-0}" = 1 ] && { echo "Failure (error.something)." >&2; exit 1; }
+  echo number; echo 0; if [ "${SNAPPER_MISSING:-0}" = 1 ]; then echo 41; else echo 42; fi; exit 0 ;;
+esac
 echo 42
 S
 cat > "$T/bin/pacman" <<'S'
@@ -57,6 +61,15 @@ check "snapshot fails: pacman never ran" '! grep -q "^pacman -S" "$LOG"'
 check "snapshot fails: migrations did not run" '! grep -q "^graphite-migrate" "$LOG"'
 check "snapshot fails: message says what failed and that nothing changed" 'grep -q "pre-update snapshot FAILED: Creating snapshot failed: No space left" <<<"$OUT" && grep -q "Nothing was changed" <<<"$OUT"'
 check "snapshot fails: message names the override flag" 'grep -q -- "--allow-no-snapshot" <<<"$OUT"'
+
+run 0 1
+check "snapshot ok: verified in snapper's list before pacman" 'grep -q "snapper -c root --csvout list --columns number" "$LOG" && grep -q "#42 verified" <<<"$OUT"'
+SNAPPER_MISSING=1 run 0 1
+check "snapshot number reported but not in the list: update aborts before pacman" '[ $RC != 0 ] && ! grep -q "^pacman -S" "$LOG" && grep -q "is not in" <<<"$OUT"'
+SNAPPER_LIST_FAIL=1 run 0 1
+check "snapper list fails: snapshot unverified, update aborts" '[ $RC != 0 ] && ! grep -q "^pacman -S" "$LOG"'
+SNAPPER_MISSING=1 run 0 1 --allow-no-snapshot
+check "unverified snapshot + --allow-no-snapshot: continues with the warning" '[ $RC = 0 ] && grep -q "^pacman -Syu" "$LOG" && grep -q "WARNING: --allow-no-snapshot" <<<"$OUT"'
 
 run 1 1 --allow-no-snapshot
 check "--allow-no-snapshot: update continues after a failed snapshot" '[ $RC = 0 ] && grep -q "^pacman -Syu" "$LOG"'
