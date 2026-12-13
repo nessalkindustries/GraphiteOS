@@ -262,6 +262,13 @@ def parse_harness_args(argv=None):
     p.add_argument("--overlay-secureboot", action="store_true")
     p.add_argument("--overlay-installer", action="store_true")
     p.add_argument("--patch-selftest", action="store_true")
+    p.add_argument(
+        "--install-method",
+        choices=("image", "network", "image-offline"),
+        default="image",
+        help="image: copy the ISO's install image (default); image-offline: same with the live "
+        "network switched off for the install; network: --network-install (pacstrap fallback)",
+    )
     args = p.parse_args(argv)
     args.packages = validate_packages(parse_package_list(args.packages))
     args.groups = resolve_groups(args.profile, args.checks)

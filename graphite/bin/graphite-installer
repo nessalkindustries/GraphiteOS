@@ -14,7 +14,9 @@
 #   graphite-installer status         state=idle|running|done|failed, step=N/12, last log line
 #   graphite-installer reset          after a failed run: clear exit + log (answers kept) to try again
 # Answers: $GRAPHITE_INSTALLER_DIR/answers (default /tmp/graphite-installer), mode 0600, key=value:
-#   disk user password luks hostname timezone keymap locale profile nvidia
+#   disk user password luks hostname timezone keymap locale profile nvidia method
+#   method=image (default when the ISO has the install image: copy it, no internet needed)
+#   method=network (download + pacstrap; also used automatically when there is no image)
 set -uo pipefail
 D=${GRAPHITE_INSTALLER_DIR:-/tmp/graphite-installer}
 A=$D/answers; LOG=$D/install.log; RC=$D/exit
@@ -35,6 +37,8 @@ net() {
      curl -fsS -o /dev/null --connect-timeout 10 --max-time 20 "https://$NET_HOST/" 2>/dev/null; then echo ok
   else echo "error: $NO_NET"; return 1; fi
 }
+IMAGE_SFS=${GRAPHITE_IMAGE_DIR:-/opt/graphite-image}/graphite-root.sfs
+has_image() { [[ -f $IMAGE_SFS && -s $IMAGE_SFS.sha256 ]]; }
 busy() { pgrep -f 'graphite-iso-install' >/dev/null && [[ ! -f $RC ]]; }
 rotate() { [[ -f $LOG ]] && mv -f "$LOG" "$LOG.1"; rm -f "$RC"; true; }
 
@@ -52,7 +56,10 @@ check() {
   [[ -z $km || $km =~ ^[a-zA-Z0-9_-]+$ ]] || e+=("keymap: invalid")
   [[ -z $loc || $loc =~ ^[a-zA-Z_]+\.UTF-8$ ]] || e+=("locale: like en_US.UTF-8")
   [[ -z $prof || $prof == full || $prof == desktop ]] || e+=("profile: full or desktop")
-  net >/dev/null || e+=("$NO_NET")
+  local meth; meth=$(get method)
+  [[ -z $meth || $meth == image || $meth == network ]] || e+=("method: image or network")
+  # internet is optional for an image install (graphite-iso-install verifies the image itself)
+  if [[ $meth == network ]] || ! has_image; then net >/dev/null || e+=("$NO_NET"); fi
   if ((${#e[@]})); then printf 'error: %s\n' "${e[@]}"; return 1; fi
   echo ok
 }
@@ -68,9 +75,10 @@ case ${1:-} in
     tz=$(timedatectl show -p Timezone --value 2>/dev/null); echo "timezone=${tz:-UTC}"
     echo "keymap=$(localectl status 2>/dev/null | sed -n 's/.*VC Keymap: *//p' | grep -v n/a || echo us)"
     echo "locale=en_US.UTF-8"; echo "hostname=graphite"; echo "profile=full"
+    has_image && echo "method=image" || echo "method=network"
     # NVIDIA driver on only for Turing (GTX 16xx / RTX 20xx) or newer: the open modules do not support older cards
     [[ $(graphite-gpu nvidia-support 2>/dev/null) == modern ]] && echo "nvidia=1" || echo "nvidia=0" ;;
-  answers) umask 077; mkdir -p "$D"; grep -E '^(disk|user|password|luks|hostname|timezone|keymap|locale|profile|nvidia)=' > "$A"; chmod 600 "$A"; check ;;
+  answers) umask 077; mkdir -p "$D"; grep -E '^(disk|user|password|luks|hostname|timezone|keymap|locale|profile|nvidia|method)=' > "$A"; chmod 600 "$A"; check ;;
   check) check ;;
   net) net ;;
   reset)
@@ -83,6 +91,7 @@ case ${1:-} in
     args=(--disk "$(get disk)" --user "$(get user)" --password-file "$D/pw" --luks-pass-file "$D/luks" --yes
           --hostname "$(get hostname)" --timezone "$(get timezone)" --keymap "$(get keymap)" --locale "$(get locale)" --profile "$(get profile)")
     [[ $(get nvidia) == 1 ]] && args+=(--nvidia)
+    [[ $(get method) == network ]] && args+=(--network-install)
     # drop empty optional values so graphite-iso-install keeps its defaults
     clean=(); i=0; while ((i < ${#args[@]})); do
       if [[ ${args[i]} == --* && $((i + 1)) -lt ${#args[@]} && ${args[i+1]} != --* ]]; then

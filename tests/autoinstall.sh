@@ -26,7 +26,7 @@ hc() { echo "HARNESS-CHECK: $*"; }
 # live ISO networking is NetworkManager (iwd backend), so nmcli and the bar work
 if nmcli -t -f STATE general 2>/dev/null | grep -q connected; then hc "PASS live NetworkManager/nmcli"; else hc "FAIL live NetworkManager/nmcli"; fi
 # 1. offline preflight: clear message, disk untouched
-out=$(GRAPHITE_NET_CHECK_HOST=offline.invalid graphite-iso-install --disk /dev/vda --user tester --password x --luks-pass 12345678 --yes 2>&1) && rc=0 || rc=$?
+out=$(GRAPHITE_NET_CHECK_HOST=offline.invalid graphite-iso-install --network-install --disk /dev/vda --user tester --password x --luks-pass 12345678 --yes 2>&1) && rc=0 || rc=$?
 if [ "$rc" != 0 ] && echo "$out" | grep -q "No internet: plug in ethernet or connect Wi-Fi (iwctl" && [ -z "$(lsblk -lno NAME /dev/vda | tail -n +2)" ]; then hc "PASS offline preflight message, disk untouched"; else hc "FAIL offline preflight (rc=$rc): $(echo "$out" | tail -2)"; fi
 out=$(GRAPHITE_NET_CHECK_HOST=offline.invalid graphite-installer net || true)
 case $out in *"No internet: plug in ethernet or connect Wi-Fi (iwctl"*) hc "PASS graphite-installer net offline message";; *) hc "FAIL graphite-installer net: $out";; esac
@@ -45,10 +45,22 @@ unset GRAPHITE_INSTALLER_DIR
 mkdir -p /etc/systemd/resolved.conf.d; printf '[Resolve]\nDNSStubListener=no\n' > /etc/systemd/resolved.conf.d/zz-harness-nostub.conf
 systemctl restart systemd-resolved; sleep 2
 readlink /etc/resolv.conf; if timeout 5 getent ahosts archive.archlinux.org >/dev/null; then hc "INFO live host still resolves via nss-resolve"; fi
+# install method (qemu-install.py --install-method): image (default), image-offline, network
+METHOD="${GRAPHITE_TEST_METHOD:-image}"; MARGS=()
+[ "$METHOD" = network ] && MARGS+=(--network-install)
+if [ "$METHOD" = image-offline ]; then
+  # prove the image install needs no network: live networking off for the whole install
+  nmcli networking off || true; sleep 3
+  if curl -fsS -o /dev/null --max-time 10 https://archive.archlinux.org/ || curl -fsS -o /dev/null --max-time 5 "$HOST/selftest.sh"; then hc "FAIL live network still up after nmcli networking off"; else hc "PASS live network is off for the install"; fi
+fi
 # the real install = the retry after the forced failure (no reboot in between)
-graphite-iso-install --disk /dev/vda --user tester --password 'graphite-test' \
+graphite-iso-install "${MARGS[@]}" --disk /dev/vda --user tester --password 'graphite-test' \
   --luks-pass 'graphite-luks' --hostname graphite-test --timezone America/Toronto \
   --profile "${GRAPHITE_TEST_PROFILE:-desktop}" --serial-console --selftest /tmp/selftest.sh --yes
+if [ "$METHOD" = image-offline ]; then nmcli networking on || true; sleep 5; fi
+if [ "$METHOD" != network ]; then
+  if grep -q 'install method: image' /tmp/graphite-install.log; then hc "PASS fast install used the image"; else hc "FAIL fast install did not use the image"; fi
+fi
 # Optional TEST-ONLY package injection. The harness only serves inject-packages.sh
 # when --packages was given; a 404 is normal and must not abort (set -e).
 if curl -fsS "$HOST/inject-packages.sh" -o /tmp/inject-packages.sh; then

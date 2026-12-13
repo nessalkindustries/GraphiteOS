@@ -1,0 +1,78 @@
+#!/usr/bin/env bash
+# Offline fast install (docs/fast-install.md): image build cleanup, image verification + fallback
+# logic in graphite-iso-install, the GUI backend's offline rule, and the harness switch.
+set -uo pipefail
+cd "$(dirname "$0")/.."
+fail=0; ok() { echo "ok   $*"; }; bad() { echo "FAIL $*"; fail=1; }
+I=graphite/bin/graphite-iso-install
+T=$(mktemp -d); trap 'rm -rf "$T"' EXIT
+
+# 1. one base package list: base.txt == the installer's built-in fallback list
+want=$(sed -e 's/#.*//' -e '/^[[:space:]]*$/d' graphite/packages/base.txt | tr '\n' ' ')
+have=$(sed -n 's/^BASE_PKGS=(\(.*\))$/\1/p' "$I" | head -1)
+[[ "${want% }" == "$have" ]] && ok "base.txt matches the installer's fallback list" || bad "base list differs: '$want' vs '$have'"
+grep -q 'graphite/packages/base.txt' tools/build-image.sh && ok "image build uses base.txt" || bad "build-image.sh does not read base.txt"
+
+# 2. image build strips per-machine secrets and IDs
+R=$T/root; mkdir -p "$R"/{etc/pacman.d/gnupg,etc/nvme,etc/iscsi,etc/ssh,var/cache/pacman/pkg,var/lib/pacman/sync,var/log,var/cache/ldconfig,var/lib/systemd,boot,home/x,root,usr/bin}
+for f in etc/machine-id etc/pacman.d/gnupg/secring etc/nvme/hostid etc/nvme/hostnqn etc/iscsi/initiatorname.iscsi etc/brlapi.key \
+         etc/ssh/ssh_host_ed25519_key var/cache/pacman/pkg/a.pkg.tar.zst var/lib/pacman/sync/core.db var/log/pacman.log \
+         var/cache/ldconfig/aux-cache var/lib/systemd/random-seed boot/initramfs-linux.img home/x/f root/.bash_history; do echo x > "$R/$f"; done
+echo k > "$R/boot/vmlinuz-linux"; echo u > "$R/boot/intel-ucode.img"; echo b > "$R/usr/bin/keep"
+bash tools/build-image.sh --clean "$R"
+left=$(cd "$R" && find . -type f | sort | tr '\n' ' ')
+[[ $left == "./boot/intel-ucode.img ./boot/vmlinuz-linux ./usr/bin/keep " ]] && ok "image cleanup leaves only system files (kernel, microcode kept)" || bad "image cleanup left: $left"
+[[ ! -e $R/etc/pacman.d/gnupg ]] && ok "no pacman keyring (master key) in the image" || bad "keyring left in the image"
+
+# 3. image_check: verified / damaged / missing (function taken from the installer)
+sed -n '/^image_check() {/,/^}/p' "$I" > "$T/ic.sh"
+[[ -s $T/ic.sh ]] || bad "image_check not found"
+D=$T/img; mkdir -p "$D"; head -c 300000 /dev/urandom > "$D/graphite-root.sfs"; (cd "$D" && sha256sum graphite-root.sfs > graphite-root.sfs.sha256)
+mkdir -p "$T/bin"; printf '#!/bin/sh\nexit 0\n' > "$T/bin/unsquashfs"; chmod +x "$T/bin/unsquashfs"
+run_ic() { PATH="$T/bin:$PATH" IMAGE_SFS="$D/graphite-root.sfs" bash -c "source '$T/ic.sh'; image_check"; }
+run_ic >/dev/null && ok "image_check accepts a matching sha256" || bad "image_check rejected a good image"
+printf 'x' | dd of="$D/graphite-root.sfs" bs=1 seek=1000 conv=notrunc 2>/dev/null
+o=$(run_ic) && bad "image_check accepted a damaged image" || { [[ $o == *damaged* ]] && ok "image_check rejects a damaged image" || bad "damaged image message: $o"; }
+rm -f "$D/graphite-root.sfs"
+o=$(run_ic) && bad "image_check accepted a missing image" || { [[ $o == *"no install image"* ]] && ok "image_check reports a missing image" || bad "missing image message: $o"; }
+
+# 4. order and fallback in the installer
+lc=$(grep -n 'if why=$(image_check)' "$I" | cut -d: -f1); lp=$(grep -n '^step "Partitioning' "$I" | cut -d: -f1)
+[[ -n $lc && -n $lp && $lc -lt $lp ]] && ok "image verified before the disk is touched" || bad "image check not before partitioning ($lc/$lp)"
+grep -q 'falling back to the network install' "$I" && grep -q 'METHOD=network; fi' "$I" && ok "bad/missing image falls back to the network install" || bad "no automatic fallback"
+grep -q -- '--network-install) NETWORK_INSTALL=1' "$I" && ok "--network-install flag" || bad "no --network-install flag"
+awk '/^if \[\[ \$METHOD == network \]\]; then$/{f=1} f&&/net_ok \|\| die/{print; exit}' "$I" | grep -q . && ok "internet required only for the network method" || bad "net check still blocks image installs"
+grep -q 'ARGS+=(--no-packages)' "$I" && ok "image install: install.sh configures only (no pacman sync)" || bad "image install still syncs packages"
+for k in 'pacman-key --init' 'systemd-machine-id-setup' 'nvme gen-hostnqn' 'iscsi-iname' 'mcookie'; do
+  sed -n '/^install_image() {/,/^}/p' "$I" | grep -qF "$k" && ok "image install regenerates: $k" || bad "image install misses $k"
+done
+grep -q "image /boot staging directory" "$I" && grep -q 'no machine-id generated' "$I" && ok "verify_install checks machine-id + keyring" || bad "verify_install not extended"
+grep -q 'Type the disk name' "$I" && grep -q 'is the drive this live system booted from' "$I" && ok "disk confirmation + boot-USB refusal intact" || bad "disk safety checks changed"
+grep -q 'SigLevel = Required' "$I" && ok "signed [graphite] policy intact" || bad "SigLevel Required missing"
+
+# 5. GUI backend: offline is fine with an image, not for method=network
+G=graphite/bin/graphite-installer; GD=$T/gi; mkdir -p "$GD"; mkdir -p "$T/img2"; : > "$T/img2/graphite-root.sfs"; echo 0 > "$T/img2/graphite-root.sfs.sha256"
+printf 'disk=/dev/null\nuser=tester\npassword=x\nluks=12345678\nmethod=image\n' > "$GD/answers"
+o=$(GRAPHITE_INSTALLER_DIR=$GD GRAPHITE_IMAGE_DIR=$T/img2 GRAPHITE_NET_CHECK_HOST=offline.invalid bash $G check 2>&1)
+[[ $o != *"No internet"* ]] && ok "GUI: no internet needed for an image install" || bad "GUI blocks offline image install: $o"
+sed -i 's/^method=.*/method=network/' "$GD/answers"
+o=$(GRAPHITE_INSTALLER_DIR=$GD GRAPHITE_IMAGE_DIR=$T/img2 GRAPHITE_NET_CHECK_HOST=offline.invalid bash $G check 2>&1)
+[[ $o == *"No internet"* ]] && ok "GUI: network method still needs internet" || bad "GUI network method offline: $o"
+o=$(GRAPHITE_INSTALLER_DIR=$GD GRAPHITE_IMAGE_DIR=$T/none bash $G defaults 2>&1)
+[[ $o == *method=network* ]] && ok "GUI: defaults to network when the ISO has no image" || bad "defaults: $o"
+grep -q 'args+=(--network-install)' $G && ok "GUI passes --network-install" || bad "GUI method not passed"
+
+# 6. squashfs round trip keeps modes, symlinks and capabilities-style xattrs (when squashfs-tools is here)
+if command -v mksquashfs >/dev/null && command -v unsquashfs >/dev/null; then
+  S=$T/sq; mkdir -p "$S/usr/bin" "$S/etc"; echo hi > "$S/usr/bin/t"; chmod 4755 "$S/usr/bin/t"; ln -s t "$S/usr/bin/l"
+  mksquashfs "$S" "$T/x.sfs" -comp zstd -noappend -no-progress >/dev/null && mkdir -p "$T/out" && unsquashfs -f -d "$T/out" -no-progress "$T/x.sfs" >/dev/null
+  [[ $(stat -c %a "$T/out/usr/bin/t") == 4755 && -L $T/out/usr/bin/l ]] && ok "squashfs round trip keeps modes + symlinks" || bad "squashfs round trip"
+else echo "skip squashfs round trip (squashfs-tools not installed here; the VM test covers it)"; fi
+
+# 7. build + harness wiring
+grep -q 'tools/build-image.sh' build.sh && grep -q 'GRAPHITE_NO_IMAGE' build.sh && ok "build.sh builds the image (GRAPHITE_NO_IMAGE=1 opts out)" || bad "build.sh wiring"
+grep -q '^squashfs-tools$' packages.x86_64 && ok "live ISO has squashfs-tools (unsquashfs)" || bad "squashfs-tools missing from packages.x86_64"
+python3 -c "import sys; sys.path.insert(0,'tests'); import harness_lib as h; a=h.parse_harness_args(['x.iso','--install-method','network']); assert a.install_method=='network'; assert h.parse_harness_args(['x.iso']).install_method=='image'" && ok "harness --install-method" || bad "harness --install-method"
+grep -q 'GRAPHITE_TEST_METHOD' tests/autoinstall.sh && grep -q -- '--network-install --disk' tests/autoinstall.sh && ok "autoinstall: method switch + offline preflight forces the network method" || bad "autoinstall wiring"
+((fail)) && { echo "fast-install-check: FAIL"; exit 1; }
+echo "fast-install-check: all passed"

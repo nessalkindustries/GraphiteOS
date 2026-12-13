@@ -65,7 +65,7 @@ def main(argv=None):
     www = os.path.join(OUT, "www"); shutil.rmtree(www, ignore_errors=True); os.makedirs(www)
     host = f"http://10.0.2.2:{PORT}"
     with open(os.path.join(ROOT, "tests", "autoinstall.sh")) as f:
-        s = f.read().replace("@HOST@", host).replace("${GRAPHITE_TEST_PROFILE:-desktop}", PROFILE)
+        s = f.read().replace("@HOST@", host).replace("${GRAPHITE_TEST_PROFILE:-desktop}", PROFILE).replace("${GRAPHITE_TEST_METHOD:-image}", opts.install_method)
     open(os.path.join(www, "autoinstall.sh"), "w").write(s)
     with open(os.path.join(ROOT, "tests", "patch-selftest.sh")) as f:
         open(os.path.join(www, "patch-selftest.sh"), "w").write(f.read().replace("@HOST@", host))
@@ -107,8 +107,8 @@ def main(argv=None):
     subprocess.run(["7z", "e", "-y", f"-o{kd}", ISO, "graphite/boot/x86_64/vmlinuz-linux",
                     "graphite/boot/x86_64/initramfs-linux.img"], check=True, stdout=subprocess.DEVNULL)
     label = subprocess.run(["sh", "-c", f"dd if='{ISO}' bs=1 skip=32808 count=32 2>/dev/null"], capture_output=True).stdout.decode().strip()
-    note("ISO %s label=%s profile=%s install_profile=%s checks=%s" % (
-        os.path.basename(ISO), label, TEST_PROFILE, PROFILE, ",".join(opts.groups)))
+    note("ISO %s label=%s profile=%s install_profile=%s install_method=%s checks=%s" % (
+        os.path.basename(ISO), label, TEST_PROFILE, PROFILE, opts.install_method, ",".join(opts.groups)))
 
     if (not opts.keep_disk and not opts.smoke_only and not opts.sb_only) or not os.path.exists(DISK):
         subprocess.run(["qemu-img", "create", "-q", "-f", "qcow2", DISK, "40G"], check=True)
@@ -175,6 +175,7 @@ def main(argv=None):
     inst = "GRAPHITE-INSTALL: OK" if SMOKE_ONLY else qemu(["-kernel", f"{kd}/vmlinuz-linux", "-initrd", f"{kd}/initramfs-linux.img", "-append", append,
                  "-cdrom", ISO], "install.log", 4 * 3600)
     ok = "GRAPHITE-INSTALL: OK" in inst
+    for m in re.findall(r"GRAPHITE-INSTALL-TIMING: [^\r\n]*", inst): note(m.strip())
     note(f"INSTALL {'OK' if ok else 'FAILED'} in {int(time.monotonic()-t0)}s")
     if REMOTE and REMOTE_NEXT:
         # pacman only re-downloads a db whose mtime is newer than its local copy: a real publish
@@ -293,7 +294,9 @@ def main(argv=None):
         if os.path.exists(ppm):
             try:
                 from PIL import Image
-                Image.open(ppm).save(os.path.join(ROOT, "out", "graphite-installed-desktop.png")); note("screenshot: out/graphite-installed-desktop.png")
+                # saved in the harness output dir (out/ may not exist in a fresh checkout: run 6 lost it)
+                dst = os.path.join(OUT, "graphite-installed-desktop.png"); os.makedirs(OUT, exist_ok=True)
+                Image.open(ppm).save(dst); note("screenshot: " + dst)
             except Exception as e:
                 note(f"screenshot convert failed: {e}")
         else:
