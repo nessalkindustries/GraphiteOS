@@ -9,9 +9,10 @@ installing ~1,000 packages (VM run 6: ~25 minutes for that part).
   `--profile full`: `graphite/packages/base.txt` (the one base list both methods read) plus
   pipewire-jack, graphite-config, graphite-desktop, graphite-agent, graphite-gaming, graphite-dev,
   from the same pinned Arch Linux Archive day and the same signed [graphite] repo as the ISO.
-  The agent model packages are not in the image: the installer installs them from the ISO repo
-  (they would otherwise be on the ISO twice).
-- Per-machine data is removed: pacman keyring (its master key), machine-id, random seed, ssh host
+  The agent model packages are in the image too, pre-extracted (the ISO repo keeps its copy for the
+  live session and the network install), so the installer does not read and unpack 1.4 GB again.
+- Per-machine data that no package owns is removed (package-owned paths stay, and the build fails
+  if pacman -Qk finds a missing file): pacman keyring (its master key), machine-id, random seed, ssh host
   keys, the iSCSI/NVMe/BrlAPI IDs from #83's list, package cache, sync dbs, logs, initramfs images.
 - Packed as a zstd squashfs (fast multi-threaded unpack; keeps owners, modes, symlinks, xattrs such
   as file capabilities). Its sha256 goes into `graphite-root.sfs.sha256`, next to it inside the
@@ -47,3 +48,16 @@ button, or answers `method=network`. Also chosen automatically without a valid i
 
 ## Timing
 The installer prints `GRAPHITE-INSTALL-TIMING: method=... total=Ns steps 1:Ns 2:Ns ...` at the end.
+
+## Speed notes (after VM run 7)
+- Step 8: run 7 spent about 245 s installing the model packages from the ISO repo (signature check and
+  unpack of 1.4 GB) and 81 s removing gaming/dev for --profile desktop. The models now come with the
+  image, and the desktop profile skips those files while copying (desktop-exclude.txt, built with the
+  image), then drops the packages from the local db (pacman -Rns --dbonly).
+- Step 10: one mkinitcpio per kernel preset, in parallel (same presets and HOOKS as mkinitcpio -P).
+- Squashfs: zstd level 19 with 1 MiB blocks. zstd unpacks at about the same speed at every level, so a
+  high level only costs build time. The live squashfs stores the image uncompressed
+  (mksquashfs -action uncompressed@name(graphite-root.sfs)) instead of an xz pass over it, which took
+  about 10 hours of the first fast-install build.
+- Step 1 hashes the whole image (sha256) before the disk is touched. In the emulated VM that took 82 s;
+  CPUs with SHA extensions do it in seconds.
