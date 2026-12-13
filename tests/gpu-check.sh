@@ -65,7 +65,10 @@ check "installer default: nvidia=1 for Turing"        '[ "$(D lspci-turing.txt)"
 check "installer default: nvidia=0 for Pascal (was 1 for any NVIDIA card)" '[ "$(D lspci-amd-oldnv.txt)" = nvidia=0 ]'
 check "installer default: nvidia=0 for Maxwell and for no NVIDIA GPU" '[ "$(D lspci-maxwell.txt)" = nvidia=0 ] && [ "$(D lspci-vm.txt)" = nvidia=0 ]'
 check "installer default: nvidia=1 for the hybrid RTX laptop" '[ "$(D lspci-hybrid.txt)" = nvidia=1 ]'
-GUARD=$(sed -n '/^# --nvidia installs the open NVIDIA kernel modules/,/^step "Checking the internet/p' "$R/graphite/bin/graphite-iso-install" | sed '$d')
+# ends at the install-image check that follows the guard; refuses anything longer than the guard itself
+# (an unterminated range once pulled in the rest of the installer and ran it on the test host)
+GUARD=$(sed -n '/^# --nvidia installs the open NVIDIA kernel modules/,/^# Install image check:/p' "$R/graphite/bin/graphite-iso-install" | sed '$d')
+(( $(wc -l <<<"$GUARD") <= 20 )) || { echo "FAIL --nvidia guard extraction is $(wc -l <<<"$GUARD") lines (end marker missing); not running it"; exit 1; }
 guard() { PATH="$T/bin:$PATH" GRAPHITE_LSPCI=$F/$1 bash -c 'log() { echo "log: $*"; }; NVIDIA=1; '"$GUARD"'
 echo "NVIDIA=$NVIDIA"' 2>&1; }
 check "--nvidia guard extracted from graphite-iso-install is non-empty" '[ -n "$GUARD" ]'

@@ -121,6 +121,13 @@ done < <(find graphite -type f -perm -u+x | sort)
 # distinct ISO name so the NVIDIA build never overwrites the standard ISO
 [ "$NVIDIA" = 1 ] && sed -i 's/^iso_name=.*/iso_name="graphite-nvidia"/' "$PROFILE/profiledef.sh"
 
+# offline fast-install image (docs/fast-install.md): the installed system prebuilt from the same
+# package set, sha256 embedded; graphite-iso-install copies it instead of downloading.
+# GRAPHITE_NO_IMAGE=1 builds a network-install-only ISO (smaller, slower installs).
+if [ "${GRAPHITE_NO_IMAGE:-0}" != 1 ]; then
+  PKGCACHE="$PKGCACHE" GRAPHITE_IMAGE_WORK="$WORK-image" ./tools/build-image.sh "$PROFILE/pacman.conf" "$A/opt/graphite-image"
+fi
+
 # build manifest: everything needed to rebuild the same ISO
 { echo "commit=$GRAPHITE_COMMIT"
   echo "SOURCE_DATE_EPOCH=$SOURCE_DATE_EPOCH"
@@ -128,6 +135,7 @@ done < <(find graphite -type f -perm -u+x | sort)
   echo "archiso=$(pacman -Q archiso | cut -d' ' -f2)"
   echo "image=${GRAPHITE_IMAGE:-native}"
   echo "repo_url=${GRAPHITE_REPO_URL:-none}"
+  echo "install_image=$([ -f "$A/opt/graphite-image/graphite-root.sfs" ] && cut -d' ' -f1 "$A/opt/graphite-image/graphite-root.sfs.sha256" || echo none)"
   echo "signed_repo=$([ -n "$GRAPHITE_SIGN_KEY" ] && echo "$GRAPHITE_SIGN_KEY" || echo no)"
 } > "$OUT/build-info.txt"
 cp "$OUT/build-info.txt" "$A/opt/graphite/build-info.txt"

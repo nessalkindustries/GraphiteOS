@@ -12,7 +12,7 @@ ShellRoot {
     readonly property var steps: ["Welcome", "Disk", "Account", "Encryption", "Region", "Summary", "Install"]
     property var disks: []
     property string disk: ""
-    property var d: ({ timezone: "UTC", keymap: "us", locale: "en_US.UTF-8", hostname: "graphite", profile: "full", nvidia: "0" })
+    property var d: ({ timezone: "UTC", keymap: "us", locale: "en_US.UTF-8", hostname: "graphite", profile: "full", nvidia: "0", method: "image" })
     property string err: ""
     property string istate: "idle"
     property string progress: ""
@@ -23,7 +23,7 @@ ShellRoot {
     function kv(t) { const o = {}; for (const l of t.split("\n")) { const i = l.indexOf("="); if (i > 0) o[l.slice(0, i)] = l.slice(i + 1); } return o; }
     function answers() {
         const a = { disk: root.disk, user: userF.text, password: pw1.text, luks: lk1.text, hostname: hostF.text,
-                    timezone: tzF.text, keymap: kmF.text, locale: locF.text, profile: root.d.profile, nvidia: root.d.nvidia };
+                    timezone: tzF.text, keymap: kmF.text, locale: locF.text, profile: root.d.profile, nvidia: root.d.nvidia, method: root.d.method || "image" };
         return Object.keys(a).map(k => k + "=" + String(a[k]).replace(/\n/g, "")).join("\n") + "\n";
     }
     function localErr() {
@@ -164,11 +164,15 @@ ShellRoot {
                         Item { implicitWidth: 24 }
                         Btn { label: root.d.nvidia === "1" ? "NVIDIA driver: on" : "NVIDIA driver: off"; on: root.d.nvidia === "1"
                               onClicked: root.d = Object.assign({}, root.d, { nvidia: root.d.nvidia === "1" ? "0" : "1" }) } }
+                    RowLayout { spacing: 8
+                        Text { text: "Install from:"; color: Colors.foreground; font.pixelSize: 14 }
+                        Btn { label: "This USB (fast, offline)"; on: root.d.method !== "network"; onClicked: root.d = Object.assign({}, root.d, { method: "image" }) }
+                        Btn { label: "Download (slow, needs internet)"; on: root.d.method === "network"; onClicked: root.d = Object.assign({}, root.d, { method: "network" }) } }
                     Item { Layout.fillHeight: true } }
                 ColumnLayout { anchors.fill: parent; visible: root.step === 5; spacing: 8
                     Para { text: "Review, then install. " + root.disk + " will be ERASED." }
                     Repeater { model: [["Disk", root.disk], ["User", userF.text], ["Computer name", hostF.text], ["Timezone", tzF.text],
-                                       ["Keymap", kmF.text], ["Locale", locF.text], ["Packages", root.d.profile], ["NVIDIA", root.d.nvidia === "1" ? "yes" : "no"], ["Encryption", "LUKS2"]]
+                                       ["Keymap", kmF.text], ["Locale", locF.text], ["Packages", root.d.profile], ["NVIDIA", root.d.nvidia === "1" ? "yes" : "no"], ["Install from", root.d.method === "network" ? "download" : "this USB"], ["Encryption", "LUKS2"]]
                         RowLayout { required property var modelData; spacing: 12
                             Text { text: modelData[0]; color: Colors.muted; font.pixelSize: 14; Layout.preferredWidth: 140 }
                             Text { text: modelData[1]; color: Colors.foreground; font.pixelSize: 14 } } }

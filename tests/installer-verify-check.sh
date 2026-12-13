@@ -16,6 +16,7 @@ mk() { local r=$T/$1; rm -rf "$r"; mkdir -p "$r/boot/grub" "$r/boot/EFI/BOOT" "$
   echo x > "$r/boot/EFI/BOOT/BOOTX64.EFI"; : > "$r/boot/vmlinuz-linux-zen"; : > "$r/boot/initramfs-linux-zen.img"
   printf '# x\nUUID=aaaa-1111 / btrfs rw 0 0\nUUID=bbbb-2222 /boot vfat rw 0 2\n' > "$r/etc/fstab"
   printf 'root:x:0:0::/root:/bin/bash\nal:x:1000:1000::/home/al:/bin/bash\n' > "$r/etc/passwd"
+  mkdir -p "$r/etc/pacman.d/gnupg"; echo t > "$r/etc/pacman.d/gnupg/trustdb.gpg"
   printf '[core]\nInclude = x\n\n[graphite]\nSigLevel = Required\nServer = file:///var/lib/graphite/repo\n' > "$r/etc/pacman.conf"; echo "$r"; }
 v() { PATH=$T/bin:$PATH bash -c 'log() { echo "$*"; }; '"$fn"'; verify_install "$@"' _ "$@" 2>&1; }
 r=$(mk good); out=$(v "$r" al Required) && [[ $out == *"look right"* ]] && pass "a complete install passes" || fail "good: $out"
