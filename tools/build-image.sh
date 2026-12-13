@@ -53,8 +53,8 @@ clean_root "$ROOT"
 size=$(du -sb "$ROOT" | cut -f1)
 SFS=$OUTDIR/graphite-root.sfs; rm -f "$SFS"
 echo "== image: mksquashfs ($size bytes) $(date '+%F %T %Z')"
-T=(); if [[ -n ${SOURCE_DATE_EPOCH:-} ]]; then T=(-mkfs-time "$SOURCE_DATE_EPOCH" -all-time "$SOURCE_DATE_EPOCH"); fi
-mksquashfs "$ROOT" "$SFS" -comp zstd -Xcompression-level 19 -b 1M -noappend -no-progress "${T[@]}"
+# mksquashfs reads SOURCE_DATE_EPOCH from the environment (it refuses -mkfs-time/-all-time with it)
+mksquashfs "$ROOT" "$SFS" -comp zstd -Xcompression-level 19 -b 1M -noappend -no-progress
 (cd "$OUTDIR" && sha256sum graphite-root.sfs > graphite-root.sfs.sha256)
 { echo "format=squashfs-zstd"; echo "profile=full"; echo "packages=$(wc -l < "$OUTDIR/packages.txt")"
   echo "unpacked_bytes=$size"; echo "image_bytes=$(stat -c %s "$SFS")"
