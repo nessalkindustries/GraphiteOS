@@ -126,6 +126,10 @@ done < <(find graphite -type f -perm -u+x | sort)
 # GRAPHITE_NO_IMAGE=1 builds a network-install-only ISO (smaller, slower installs).
 if [ "${GRAPHITE_NO_IMAGE:-0}" != 1 ]; then
   PKGCACHE="$PKGCACHE" GRAPHITE_IMAGE_WORK="$WORK-image" ./tools/build-image.sh "$PROFILE/pacman.conf" "$A/opt/graphite-image"
+  # the image is already zstd-compressed: store it as-is in the live squashfs. xz trying (and failing)
+  # to shrink it took ~10 hours of the first fast-install ISO build.
+  sed -i "s/^airootfs_image_tool_options=(\(.*\))$/airootfs_image_tool_options=(\1 '-action' 'uncompressed@name(graphite-root.sfs)')/" "$PROFILE/profiledef.sh"
+  grep -q "uncompressed@name(graphite-root.sfs)" "$PROFILE/profiledef.sh" || { echo "could not set the image squashfs action" >&2; exit 1; }
 fi
 
 # build manifest: everything needed to rebuild the same ISO
