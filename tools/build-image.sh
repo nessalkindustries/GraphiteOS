@@ -33,7 +33,18 @@ sed -i '/^NoExtract/d' "$C"
 if [[ -n ${PKGCACHE:-} ]]; then sed -i "/^\[options\]/a CacheDir = $PKGCACHE" "$C"; fi
 echo "== image: pacstrap ${#PKGS[@]} targets $(date '+%F %T %Z')"
 # -c host cache, -G no host keyring copy, -M no host mirrorlist copy (the installer writes both per machine)
-pacstrap -C "$C" -c -G -M "$ROOT" "${PKGS[@]}"
+# The agent model packages (~1.5 GB) are dependencies of graphite-agent but are not put in the image:
+# graphite-iso-install installs them from the ISO repo (pacman -U, signature checked) right after the
+# copy, so they are on the ISO once. --assume-installed lets pacstrap resolve graphite-agent without them.
+REPO=$(sed -n '/^\[graphite\]/,/^\[/s#^Server = file://##p' "$C" | head -1)
+AI=()
+for m in graphite-agent-model graphite-agent-voice-model; do
+  f=$(ls "$REPO/$m"-[0-9]*.pkg.tar.zst 2>/dev/null | head -1) || true
+  [[ -n $f ]] || { echo "build-image.sh: $m not found in $REPO" >&2; exit 1; }
+  v=${f##*/"$m"-}; v=${v%.pkg.tar.zst}; v=${v%-*}
+  AI+=(--assume-installed "$m=$v")
+done
+pacstrap -C "$C" -c -G -M "$ROOT" "${PKGS[@]}" "${AI[@]}"
 for m in graphite-agent-model graphite-agent-voice-model; do
   if pacman -r "$ROOT" -Q "$m" >/dev/null 2>&1; then echo "build-image.sh: $m must not be in the image (installed from the ISO repo)" >&2; exit 1; fi
 done
