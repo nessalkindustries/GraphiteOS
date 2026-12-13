@@ -311,7 +311,15 @@ step_hook
 # package hooks make per install: pacman keyring, machine-id, iSCSI/NVMe/BrlAPI IDs, mirrorlist.
 install_image() {
   log "copying the install image to $ROOT (unsquashfs)"
-  if ! unsquashfs -f -d "$MNT" -no-progress "$IMAGE_SFS" | tail -n 2; then
+  local ex=()
+  if [[ $PROFILE == desktop && -s $IMAGE_DIR/desktop-exclude.txt && -s $IMAGE_DIR/desktop-remove.txt ]]; then
+    # skip the gaming/developer files (tools/build-image.sh lists them); names with wildcard characters
+    # are not passed to unsquashfs (they would be patterns) but deleted after the copy instead
+    grep -v '[][*?\\]' "$IMAGE_DIR/desktop-exclude.txt" > /tmp/graphite-desktop-exclude || true
+    ex=(-exclude-file /tmp/graphite-desktop-exclude); DESKTOP_SKIPPED=1
+    log "desktop profile: not copying $(wc -l < "$IMAGE_DIR/desktop-exclude.txt") gaming/developer files"
+  fi
+  if ! unsquashfs -f -d "$MNT" -no-progress "${ex[@]}" "$IMAGE_SFS" | tail -n 2; then
     die "copying the install image failed (unsquashfs); run again with --network-install to download instead"
   fi
   mv "$MNT/boot" "$MNT/.graphite-image-boot"; install -d -m755 "$MNT/boot"
@@ -560,7 +568,15 @@ else
   hv=$(achroot "$MNT" pacman -Q hyprland 2>/dev/null | awk '{print $2}')
   [[ -n $hv ]] || die "hyprland is not in the install image"
   log "hyprland $hv from the install image"
-  if [[ $PROFILE == desktop ]]; then
+  if [[ $PROFILE == desktop && ${DESKTOP_SKIPPED:-0} == 1 ]]; then
+    # files were not copied; drop the same packages -Rns would remove from the local db (no scriptlets:
+    # the network desktop install never had them)
+    log "desktop profile: dropping the gaming and developer packages from the package database"
+    achroot "$MNT" pacman -Rns --dbonly --noscriptlet --noconfirm graphite-gaming graphite-dev >/dev/null || die "could not remove graphite-gaming/graphite-dev"
+    while IFS= read -r p; do [[ -n $p ]] && rm -f -- "$MNT/$p"; done < "$IMAGE_DIR/desktop-exclude.txt"
+    while IFS= read -r p; do [[ -n $p ]] && rmdir -- "$MNT/$p" 2>/dev/null; done < "$IMAGE_DIR/desktop-dirs.txt"
+    true
+  elif [[ $PROFILE == desktop ]]; then
     log "desktop profile: removing the gaming and developer packages that the image carries"
     achroot "$MNT" pacman -Rns --noconfirm graphite-gaming graphite-dev >/dev/null || die "could not remove graphite-gaming/graphite-dev"
   fi
@@ -575,6 +591,8 @@ fi
 # then skips it. Later updates come from the remote [graphite] repo.
 for m in "$REPO_SRC"/graphite-agent-model-*.pkg.tar.zst "$REPO_SRC"/graphite-agent-voice-model-*.pkg.tar.zst; do
   [[ -f $m ]] || continue
+  mn=${m##*/}; mn=${mn%-*-*-*.pkg.tar.zst}
+  if [[ $METHOD == image ]] && achroot "$MNT" pacman -Q "$mn" >/dev/null 2>&1; then log "$mn: already in the install image"; continue; fi
   install -d "$MNT/var/lib/graphite/iso-repo"
   mount -o bind,ro "$REPO_SRC" "$MNT/var/lib/graphite/iso-repo"
   achroot "$MNT" pacman -U --noconfirm --needed "/var/lib/graphite/iso-repo/${m##*/}" || { umount "$MNT/var/lib/graphite/iso-repo"; die "could not install ${m##*/}"; }
@@ -611,7 +629,11 @@ if ((SERIAL == 0)); then
   achroot "$MNT" graphite splash on --no-rebuild || log "warning: boot splash not enabled"
 fi
 step "Initramfs and GRUB menu"
-achroot "$MNT" mkinitcpio -P >/dev/null
+# one mkinitcpio per kernel preset, in parallel inside one chroot: the same images as mkinitcpio -P
+# (every preset, same HOOKS incl. encrypt), about half the wall time with two kernels
+achroot "$MNT" bash -c 'shopt -s nullglob; pids=(); for p in /etc/mkinitcpio.d/*.preset; do n=${p##*/}; mkinitcpio -p "${n%.preset}" >/dev/null & pids+=($!); done
+  ((${#pids[@]})) || exec mkinitcpio -P >/dev/null
+  rc=0; for x in "${pids[@]}"; do wait "$x" || rc=1; done; exit $rc' || die "mkinitcpio failed"
 achroot "$MNT" grub-mkconfig -o /boot/grub/grub.cfg >/dev/null
 
 if [[ -n $SELFTEST ]]; then

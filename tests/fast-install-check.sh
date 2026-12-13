@@ -12,7 +12,12 @@ want=$(sed -e 's/#.*//' -e '/^[[:space:]]*$/d' graphite/packages/base.txt | tr '
 have=$(sed -n 's/^BASE_PKGS=(\(.*\))$/\1/p' "$I" | head -1)
 [[ "${want% }" == "$have" ]] && ok "base.txt matches the installer's fallback list" || bad "base list differs: '$want' vs '$have'"
 grep -q 'graphite/packages/base.txt' tools/build-image.sh && ok "image build uses base.txt" || bad "build-image.sh does not read base.txt"
-grep -q -- "--assume-installed" tools/build-image.sh && ok "model packages stay out of the image (installed from the ISO repo)" || bad "image would carry the model packages twice"
+grep -q 'graphite-agent-model graphite-agent-voice-model graphite-gaming' tools/build-image.sh && ok "agent models pre-installed in the image" || bad "models not in the image"
+grep -q 'already in the install image' graphite/bin/graphite-iso-install && ok "installer skips the ISO-repo model install when the image has them" || bad "installer re-installs the models"
+grep -q 'pacman -r "$ROOT" -Qkq' tools/build-image.sh && ok "image build fails if pacman -Qk finds missing files" || bad "no pacman -Qk gate in the image build"
+grep -q "uncompressed@name(graphite-root.sfs)" build.sh && ok "live squashfs stores the image uncompressed (no 10 h xz pass)" || bad "image still xz-compressed twice"
+grep -q -- '-exclude-file /tmp/graphite-desktop-exclude' graphite/bin/graphite-iso-install && grep -q 'pacman -Rns --dbonly --noscriptlet' graphite/bin/graphite-iso-install && ok "desktop profile: gaming/dev files skipped at copy, db entries dropped" || bad "desktop profile path"
+grep -q "mkinitcpio -p" graphite/bin/graphite-iso-install && grep -q 'for p in /etc/mkinitcpio.d/\*.preset' graphite/bin/graphite-iso-install && ok "initramfs: every preset, in parallel, one chroot" || bad "mkinitcpio parallel"
 
 # 2. image build strips per-machine secrets and IDs
 R=$T/root; mkdir -p "$R"/{etc/pacman.d/gnupg,etc/nvme,etc/iscsi,etc/ssh,var/cache/pacman/pkg,var/lib/pacman/sync,var/log,var/cache/ldconfig,var/lib/systemd,boot,home/x,root,usr/bin}
@@ -24,6 +29,11 @@ bash tools/build-image.sh --clean "$R"
 left=$(cd "$R" && find . -type f | sort | tr '\n' ' ')
 [[ $left == "./boot/intel-ucode.img ./boot/vmlinuz-linux ./usr/bin/keep " ]] && ok "image cleanup leaves only system files (kernel, microcode kept)" || bad "image cleanup left: $left"
 [[ ! -e $R/etc/pacman.d/gnupg ]] && ok "no pacman keyring (master key) in the image" || bad "keyring left in the image"
+# package-owned paths survive the cleanup (run 7: /var/log/old/ was deleted, pacman -Qk filesystem failed)
+R2=$T/root2; mkdir -p "$R2"/{var/log/old,var/log/journal,var/log/junkdir,root,etc}; echo x > "$R2/var/log/pacman.log"; echo x > "$R2/var/log/btmp"; echo x > "$R2/etc/machine-id"
+printf '/var/log/\n/var/log/old/\n/var/log/journal/\n/var/log/btmp\n/root/\n' > "$T/owned"
+GRAPHITE_IMAGE_OWNED_LIST=$T/owned bash tools/build-image.sh --clean "$R2"
+[[ -d $R2/var/log/old && -d $R2/var/log/journal && -f $R2/var/log/btmp && ! -e $R2/var/log/pacman.log && ! -e $R2/var/log/junkdir && ! -e $R2/etc/machine-id ]] && ok "cleanup keeps package-owned paths, removes unowned ones" || bad "owned-path cleanup: $(cd "$R2" && find . | sort | tr '\n' ' ')"
 
 # 3. image_check: verified / damaged / missing (function taken from the installer)
 sed -n '/^image_check() {/,/^}/p' "$I" > "$T/ic.sh"
