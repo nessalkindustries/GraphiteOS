@@ -31,9 +31,14 @@ left=$(cd "$R" && find . -type f | sort | tr '\n' ' ')
 [[ ! -e $R/etc/pacman.d/gnupg ]] && ok "no pacman keyring (master key) in the image" || bad "keyring left in the image"
 # package-owned paths survive the cleanup (run 7: /var/log/old/ was deleted, pacman -Qk filesystem failed)
 R2=$T/root2; mkdir -p "$R2"/{var/log/old,var/log/journal,var/log/junkdir,root,etc}; echo x > "$R2/var/log/pacman.log"; echo x > "$R2/var/log/btmp"; echo x > "$R2/etc/machine-id"
-printf '/var/log/\n/var/log/old/\n/var/log/journal/\n/var/log/btmp\n/root/\n' > "$T/owned"
+printf '%s/var/log/\n%s/var/log/old/\n%s/var/log/journal/\n%s/var/log/btmp\n%s/root/\n' "$R2" "$R2" "$R2" "$R2" "$R2" > "$T/owned"
 GRAPHITE_IMAGE_OWNED_LIST=$T/owned bash tools/build-image.sh --clean "$R2"
-[[ -d $R2/var/log/old && -d $R2/var/log/journal && -f $R2/var/log/btmp && ! -e $R2/var/log/pacman.log && ! -e $R2/var/log/junkdir && ! -e $R2/etc/machine-id ]] && ok "cleanup keeps package-owned paths, removes unowned ones" || bad "owned-path cleanup: $(cd "$R2" && find . | sort | tr '\n' ' ')"
+[[ -d $R2/var/log/old && -d $R2/var/log/journal && -f $R2/var/log/btmp && ! -e $R2/var/log/pacman.log && ! -e $R2/var/log/junkdir && ! -e $R2/etc/machine-id ]] && ok "cleanup keeps package-owned paths (owned list in pacman -r ROOT-prefixed format), removes unowned ones" || bad "owned-path cleanup: $(cd "$R2" && find . | sort | tr '\n' ' ')"
+# trailing slash on ROOT, regex metacharacters in the path
+R3="$T/ro.ot[1]"; mkdir -p "$R3/var/log/old" "$R3/var/log/junk"; printf '%s/var/log/old/\n' "$R3" > "$T/owned3"
+GRAPHITE_IMAGE_OWNED_LIST=$T/owned3 bash tools/build-image.sh --clean "$R3/"
+[[ -d $R3/var/log/old && ! -e $R3/var/log/junk ]] && ok "owned list: ROOT with trailing slash and regex characters handled" || bad "prefix edge cases: $(cd "$R3" && find . | sort | tr '\n' ' ')"
+grep -qF 'strip_root "$ROOT" | sort -u) <(pacman -r "$ROOT" -Qlq "${KEEP[@]}" | strip_root "$ROOT"' tools/build-image.sh && ok "desktop-exclude list strips the ROOT prefix from pacman -r -Qlq" || bad "desktop-exclude list still keeps the ROOT prefix"
 
 # 3. image_check: verified / damaged / missing (function taken from the installer)
 sed -n '/^image_check() {/,/^}/p' "$I" > "$T/ic.sh"

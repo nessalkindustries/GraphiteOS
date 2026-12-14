@@ -10,13 +10,20 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 # Files package install hooks create per machine (same list as #83's live hook, plus the pacman
 # keyring master key, machine-id, random seed and ssh host keys). The installer makes fresh ones.
+# "pacman -r ROOT -Qlq" lists absolute paths that include ROOT (e.g. /work/w-image/root/var/log/old/).
+# Strip that prefix (literal, via awk index/substr: no regex, trailing slashes on ROOT are ignored)
+# and the trailing slash, giving paths relative to ROOT as find prints them (var/log/old).
+strip_root() {
+  local r=$1; while [[ $r == */ && $r != / ]]; do r=${r%/}; done
+  awk -v pre="$r" 'index($0, pre "/") == 1 { $0 = substr($0, length(pre) + 2) } { sub(/\/$/, ""); print }'
+}
 clean_root() {
   local r=$1 owned d p
   owned=$(mktemp)
   # paths that packages own stay, so pacman -Qk is clean on the installed system (run 7: deleting
   # /var/log/old/ broke "pacman -Qk filesystem"); only unowned leftovers go. Tests: GRAPHITE_IMAGE_OWNED_LIST.
-  if [[ -n ${GRAPHITE_IMAGE_OWNED_LIST:-} ]]; then sed 's#^/##; s#/$##' "$GRAPHITE_IMAGE_OWNED_LIST" | sort -u > "$owned"
-  elif pacman -r "$r" -Qlq >/dev/null 2>&1; then pacman -r "$r" -Qlq | sed 's#^/##; s#/$##' | sort -u > "$owned"
+  if [[ -n ${GRAPHITE_IMAGE_OWNED_LIST:-} ]]; then strip_root "$r" < "$GRAPHITE_IMAGE_OWNED_LIST" | sort -u > "$owned"
+  elif pacman -r "$r" -Qlq >/dev/null 2>&1; then pacman -r "$r" -Qlq | strip_root "$r" | sort -u > "$owned"
   else : > "$owned"; fi
   rm -rf "$r/etc/pacman.d/gnupg"
   rm -f "$r/etc/machine-id" "$r/var/lib/dbus/machine-id" "$r/var/lib/systemd/random-seed" \
@@ -64,7 +71,7 @@ mapfile -t DESK < <(pacman -r "$ROOT" -Rsp --print-format '%n' graphite-gaming g
 ((${#DESK[@]})) || { echo "build-image.sh: could not resolve the desktop-profile removal set" >&2; exit 1; }
 printf '%s\n' "${DESK[@]}" > "$OUTDIR/desktop-remove.txt"
 mapfile -t KEEP < <(comm -23 <(pacman -r "$ROOT" -Qq | sort) <(printf '%s\n' "${DESK[@]}" | sort))
-comm -23 <(pacman -r "$ROOT" -Qlq "${DESK[@]}" | sort -u) <(pacman -r "$ROOT" -Qlq "${KEEP[@]}" | sort -u) > "$IW/desk-paths"
+comm -23 <(pacman -r "$ROOT" -Qlq "${DESK[@]}" | strip_root "$ROOT" | sort -u) <(pacman -r "$ROOT" -Qlq "${KEEP[@]}" | strip_root "$ROOT" | sort -u) > "$IW/desk-paths"
 grep -v '/$' "$IW/desk-paths" | sed 's#^/##' > "$OUTDIR/desktop-exclude.txt" || true
 grep '/$' "$IW/desk-paths" | sed 's#^/##; s#/$##' | sort -r > "$OUTDIR/desktop-dirs.txt" || true
 echo "== image: desktop profile skips $(wc -l < "$OUTDIR/desktop-exclude.txt") files of ${#DESK[@]} packages"
