@@ -78,11 +78,57 @@ o=$(GRAPHITE_INSTALLER_DIR=$GD GRAPHITE_IMAGE_DIR=$T/none bash $G defaults 2>&1)
 [[ $o == *method=network* ]] && ok "GUI: defaults to network when the ISO has no image" || bad "defaults: $o"
 grep -q 'args+=(--network-install)' $G && ok "GUI passes --network-install" || bad "GUI method not passed"
 
-# 6. squashfs round trip keeps modes, symlinks and capabilities-style xattrs (when squashfs-tools is here)
+# 6. squashfs round trip, one check per property. unsquashfs restores ownership, setuid/setgid bits and
+# security.* xattrs (file capabilities, e.g. newuidmap's cap_setuid) only when it runs as root: as any other
+# user it clears 06000 on purpose (squashfs-tools unsquashfs.c set_attributes). The installer always runs
+# it as root (graphite-iso-install re-execs itself with sudo), so those checks run as root or via sudo -n,
+# and say SKIP with the reason when neither is available. Same compression flags as tools/build-image.sh.
+mk=$(grep -m1 '^mksquashfs ' tools/build-image.sh); un=$(grep -m1 'unsquashfs -f -d "\$MNT"' "$I")
+[[ $mk == *"-comp zstd"* && $mk != *-no-xattrs* ]] && ok "image build: zstd squashfs that keeps xattrs (no -no-xattrs)" || bad "image build mksquashfs flags: $mk"
+[[ -n $un && $un != *-no-xattrs* && $un != *-user-xattrs* ]] && ok "installer: unsquashfs restores all xattrs (no -no-xattrs/-user-xattrs)" || bad "installer unsquashfs flags: ${un:-not found}"
+grep -q '^\[\[ \$EUID -eq 0 \]\] || exec sudo' "$I" && ok "installer runs as root (so unsquashfs keeps setuid, owners, capabilities)" || bad "installer no longer forces root"
 if command -v mksquashfs >/dev/null && command -v unsquashfs >/dev/null; then
+  SQF=(-comp zstd -Xcompression-level 19 -b 1M -noappend -no-progress)
+  if ((EUID == 0)); then SU=(); sq_root=1; elif command -v sudo >/dev/null && sudo -n true 2>/dev/null; then SU=(sudo -n); sq_root=1; else SU=(); sq_root=0; fi
+  echo "info squashfs-tools: $(mksquashfs -version 2>&1 | head -1); uid $EUID; root steps: $( ((sq_root)) && echo "${SU[*]:-as root}" || echo unavailable)"
   S=$T/sq; mkdir -p "$S/usr/bin" "$S/etc"; echo hi > "$S/usr/bin/t"; chmod 4755 "$S/usr/bin/t"; ln -s t "$S/usr/bin/l"
-  mksquashfs "$S" "$T/x.sfs" -comp zstd -noappend -no-progress >/dev/null && mkdir -p "$T/out" && unsquashfs -f -d "$T/out" -no-progress "$T/x.sfs" >/dev/null
-  [[ $(stat -c %a "$T/out/usr/bin/t") == 4755 && -L $T/out/usr/bin/l ]] && ok "squashfs round trip keeps modes + symlinks" || bad "squashfs round trip"
+  # 6a compression
+  if o=$(mksquashfs "$S" "$T/x.sfs" "${SQF[@]}" 2>&1); then
+    c=$(unsquashfs -s "$T/x.sfs" 2>&1 | sed -n 's/^Compression //p')
+    [[ $c == zstd ]] && ok "squashfs: mksquashfs -comp zstd works (superblock: $c)" || bad "squashfs compression: expected zstd, superblock says '${c:-?}'"
+  else bad "squashfs: mksquashfs -comp zstd failed: $(tail -n 3 <<<"$o")"; fi
+  # 6b what the image stores (independent of who extracts it)
+  l=$(unsquashfs -lln "$T/x.sfs" 2>&1)
+  grep -q '^-rwsr-xr-x .* squashfs-root/usr/bin/t$' <<<"$l" && ok "squashfs: image stores the setuid mode (-rwsr-xr-x)" || bad "squashfs stored mode: expected -rwsr-xr-x, got '$(grep 'usr/bin/t$' <<<"$l")'"
+  grep -q '^l.* squashfs-root/usr/bin/l -> t$' <<<"$l" && ok "squashfs: image stores the symlink (l -> t)" || bad "squashfs stored symlink: got '$(grep 'usr/bin/l' <<<"$l")'"
+  # 6c extraction as the current user
+  mkdir -p "$T/out"
+  if o=$(unsquashfs -f -d "$T/out" -no-progress "$T/x.sfs" 2>&1); then
+    [[ $(cat "$T/out/usr/bin/t" 2>/dev/null) == hi ]] && ok "squashfs: unsquashfs extracts (exit 0, content intact)" || bad "squashfs extraction: content of usr/bin/t is '$(cat "$T/out/usr/bin/t" 2>&1)'"
+  else bad "squashfs: unsquashfs exit $? as uid $EUID: $(tail -n 3 <<<"$o")"; fi
+  # 6d symlink after extraction
+  [[ -L $T/out/usr/bin/l && $(readlink "$T/out/usr/bin/l") == t ]] && ok "squashfs: symlink extracted (l -> t)" || bad "squashfs symlink: expected symlink -> t, got '$(stat -c '%F %N' "$T/out/usr/bin/l" 2>&1)'"
+  # 6e mode after extraction as the current user
+  m=$(stat -c %a "$T/out/usr/bin/t" 2>&1)
+  if ((EUID == 0)); then [[ $m == 4755 ]] && ok "squashfs: setuid kept extracting as root (4755)" || bad "squashfs mode as root: expected 4755, got $m"
+  else [[ $m == 755 ]] && ok "squashfs: non-root unsquashfs clears setuid as designed (4755 stored, 755 extracted)" || bad "squashfs mode as uid $EUID: expected 755 (setuid cleared for non-root), got $m"; fi
+  # 6f root extraction, as the installer does it: setuid + root owner, file capability, user xattr
+  if ((sq_root)); then
+    R=$T/rsq; mkdir -p "$R/usr/bin" "$T/rout"; echo hi > "$R/usr/bin/t"; echo hi > "$R/usr/bin/c"
+    # chown clears setuid and capabilities, so set them after it; cap_net_raw+ep as a raw v2 security.capability
+    "${SU[@]}" chown 0:0 "$R/usr/bin/t" "$R/usr/bin/c" && "${SU[@]}" chmod 4755 "$R/usr/bin/t" && "${SU[@]}" chmod 755 "$R/usr/bin/c"
+    CAP='import os,struct,sys; v=struct.pack("<5I",0x02000001,1<<13,0,0,0)'
+    "${SU[@]}" python3 -c "$CAP; os.setxattr(sys.argv[1],'security.capability',v); os.setxattr(sys.argv[1],'user.graphite',b'1')" "$R/usr/bin/c" 2>/dev/null && xa=1 || xa=0
+    if o=$("${SU[@]}" mksquashfs "$R" "$T/r.sfs" "${SQF[@]}" 2>&1) && o=$("${SU[@]}" unsquashfs -f -d "$T/rout" -no-progress "$T/r.sfs" 2>&1); then
+      m=$(stat -c '%a %u:%g' "$T/rout/usr/bin/t" 2>&1)
+      [[ $m == "4755 0:0" ]] && ok "squashfs: root extraction keeps setuid + root owner (4755 0:0)" || bad "squashfs root extraction: expected '4755 0:0', got '$m'"
+      if ((xa)); then
+        "${SU[@]}" python3 -c "$CAP; sys.exit(os.getxattr(sys.argv[1],'security.capability')!=v)" "$T/rout/usr/bin/c" 2>/dev/null && ok "squashfs: file capability (security.capability cap_net_raw+ep) survives the round trip" || bad "squashfs: file capability lost in the round trip"
+        "${SU[@]}" python3 -c "import os,sys; sys.exit(os.getxattr(sys.argv[1],'user.graphite')!=b'1')" "$T/rout/usr/bin/c" 2>/dev/null && ok "squashfs: user xattr survives the round trip" || bad "squashfs: user xattr lost in the round trip"
+      else echo "skip squashfs xattr/capability round trip (this filesystem at $T refused security.capability or user.* xattrs)"; fi
+    else bad "squashfs root round trip failed: $(tail -n 3 <<<"$o")"; fi
+    "${SU[@]}" rm -rf "$R" "$T/rout" "$T/r.sfs"
+  else echo "skip squashfs root extraction (setuid + owner, file capabilities, xattrs): not root and no passwordless sudo; the installer runs unsquashfs as root"; fi
 else echo "skip squashfs round trip (squashfs-tools not installed here; the VM test covers it)"; fi
 
 # 7. build + harness wiring
