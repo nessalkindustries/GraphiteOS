@@ -1,0 +1,86 @@
+name: Graphite validation (manual)
+on:
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: Source checks, quick VM, or full release-profile VM
+        type: choice
+        options: [source, quick, full]
+        default: source
+      iso:
+        description: Published ISO to test (ignored for source-only)
+        type: choice
+        options: ['2026.12.14', '2026.12.12']
+        default: '2026.12.14'
+      method:
+        description: Installation method (use network for Dec 12)
+        type: choice
+        options: [image-offline, image, network]
+        default: image-offline
+permissions:
+  contents: read
+concurrency:
+  group: graphite-validation-${{ github.ref }}
+  cancel-in-progress: false
+jobs:
+  source:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Install source test dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y shellcheck squashfs-tools python3-yaml gnupg libarchive-tools zstd
+      - name: Execute independent checks
+        run: |
+          mkdir -p "$RUNNER_TEMP/graphite-source"
+          git rev-parse HEAD > "$RUNNER_TEMP/graphite-source/commit.txt"
+          python3 -m unittest discover -s tests/ci -p 'test_*.py' -v
+          python3 tests/ci/validate.py source --root . --output "$RUNNER_TEMP/graphite-source"
+      - name: Upload source evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: graphite-source-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/graphite-source/
+          if-no-files-found: warn
+          retention-days: 7
+  vm:
+    if: ${{ inputs.mode != 'source' }}
+    needs: source
+    runs-on: ubuntu-24.04
+    timeout-minutes: 345
+    env:
+      ISO_VERSION: ${{ inputs.iso }}
+      INSTALL_METHOD: ${{ inputs.method }}
+      TEST_MODE: ${{ inputs.mode }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Reclaim space on disposable GitHub-hosted runner
+        run: |
+          df -h "$RUNNER_TEMP"
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
+          df -h "$RUNNER_TEMP"
+      - name: Install VM dependencies and inspect runner
+        run: |
+          mkdir -p "$RUNNER_TEMP/graphite-vm/evidence"
+          sudo apt-get update
+          sudo apt-get install -y qemu-system-x86 qemu-utils ovmf p7zip-full python3-pil curl
+          { git rev-parse HEAD; qemu-system-x86_64 --version; lscpu; free -h; df -h; ls -l /dev/kvm || true; } > "$RUNNER_TEMP/graphite-vm/evidence/runner.txt"
+          cat "$RUNNER_TEMP/graphite-vm/evidence/runner.txt"
+      - name: Verify ISO and run VM harness
+        run: |
+          python3 tests/ci/validate.py vm --root . --output "$RUNNER_TEMP/graphite-vm/evidence" --work "$RUNNER_TEMP/graphite-vm/work" --version "$ISO_VERSION" --method "$INSTALL_METHOD" --mode "$TEST_MODE"
+      - name: Upload VM evidence (not disk or ISO)
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: graphite-vm-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/graphite-vm/evidence/
+          if-no-files-found: warn
+          retention-days: 7
