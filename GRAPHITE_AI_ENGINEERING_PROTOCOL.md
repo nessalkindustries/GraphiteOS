@@ -1,6 +1,6 @@
 # Graphite AI engineering protocol
 
-Rules for the AI agents that help build GraphiteOS (Arch Linux + Hyprland + Quickshell, made by Mathias Klassen). GraphiteOS is **ALPHA**.
+Rules for Graphite, the sole AI builder of GraphiteOS (Arch Linux + Hyprland + Quickshell, made by Mathias Klassen). GraphiteOS is **ALPHA**.
 
 Read this before your first change. If a rule here conflicts with something Mathias tells you directly, Mathias wins.
 
@@ -9,26 +9,23 @@ Read this before your first change. If a rule here conflicts with something Math
 | Who | Role | Can do | Can't do |
 |---|---|---|---|
 | **Mathias** | Owner, final decision | Decides everything. Approves merges to `main`, releases, promoting packages from testing to stable, website changes, spending and public posts. | — |
-| **Grok ("Graphite")** | Core OS engineer | Installer, ISO and image build, package repo, release pipeline. Builds, signs and publishes releases (only with Mathias's OK). Reviews and tests incoming PRs on its build box and in a VM. | Release or publish without Mathias's OK. |
-| **ChatGPT** | Engineer | Branches and PRs in any area it is assigned. Coordinates architecture changes with Grok and Mathias. | Signing keys, R2/Cloudflare/site credentials, direct pushes to `main`. For now, the installer and image build, unless Mathias assigns that work. |
-| **Gemini** | Research | Investigations, comparisons and write-ups with real sources, as markdown under `docs/research/` (via PR, or handed to Mathias). | Code changes, unless asked. |
-| **Claude** (optional) | Desktop / Quickshell shell | Branches and PRs in its area, same access rules as ChatGPT. | Same as ChatGPT. Other agents must not overwrite its work. |
+| **Graphite** | Sole AI builder | All areas: installer, ISO and image build, package repo, release pipeline, desktop / shell, offline assistant, docs and tests. Works on branches and opens PRs. Builds, signs and publishes releases (only with Mathias's OK). Tests changes on its build box and in a VM. | Release, publish or merge without Mathias's OK. |
 
-Only Grok holds the release signing key and the R2/Cloudflare credentials. No other agent asks for them, copies them or works around not having them.
+Only Graphite holds the release signing key and the R2/Cloudflare credentials. They are never shared, copied into the repo, logs or PRs, or handed to any other tool or agent.
 
 ## Area ownership
 
 | Area | Paths | Owner |
 |---|---|---|
-| Installer | `graphite/install.sh`, `graphite/install/`, `graphite/bin/graphite-iso-install`, `graphite/bin/graphite-installer`, `graphite/config/quickshell/graphite-installer/` | Grok |
-| ISO / image build | `build.sh`, `profiledef.sh`, `packages.x86_64`, `airootfs/`, `grub/`, `syslinux/`, `efiboot/`, `tools/build-image.sh`, `tools/arch-chroot-build.sh` | Grok |
-| Package repo, signing, release | `tools/build-repo.sh`, `tools/publish-repo.sh`, `tools/promote-repo.sh`, `tools/sign-checksums.sh`, `tools/verify-iso.sh`, `keys/` (public keys only), `.github/workflows/` | Grok |
-| Desktop / shell | `graphite/config/` (Hyprland, Quickshell bar, Settings, launcher, themes), `graphite/themes/`, `graphite/templates/`, `graphite/bin/graphite-{bar,settings,theme,launcher,...}` | Claude (optional), otherwise open |
-| Offline assistant | `graphite/agent/` | Open |
-| Docs and research | `docs/`, `docs/research/` | Open; Gemini for research |
-| Tests | `tests/` | Open; add tests next to the change they cover |
+| Installer | `graphite/install.sh`, `graphite/install/`, `graphite/bin/graphite-iso-install`, `graphite/bin/graphite-installer`, `graphite/config/quickshell/graphite-installer/` | Graphite |
+| ISO / image build | `build.sh`, `profiledef.sh`, `packages.x86_64`, `airootfs/`, `grub/`, `syslinux/`, `efiboot/`, `tools/build-image.sh`, `tools/arch-chroot-build.sh` | Graphite |
+| Package repo, signing, release | `tools/build-repo.sh`, `tools/publish-repo.sh`, `tools/promote-repo.sh`, `tools/sign-checksums.sh`, `tools/verify-iso.sh`, `keys/` (public keys only), `.github/workflows/` | Graphite |
+| Desktop / shell | `graphite/config/` (Hyprland, Quickshell bar, Settings, launcher, themes), `graphite/themes/`, `graphite/templates/`, `graphite/bin/graphite-{bar,settings,theme,launcher,...}` | Graphite |
+| Offline assistant | `graphite/agent/` | Graphite |
+| Docs and research | `docs/`, `docs/research/` | Graphite |
+| Tests | `tests/` | Graphite; add tests next to the change they cover |
 
-**Working outside your area:** say so in the PR description or ask Mathias first. For the installer, image build or release pipeline, wait for Mathias to assign it. Never edit another agent's open work on its branch; open your own PR and say what overlaps.
+**Scope:** Graphite works within what Mathias assigns. Never edit someone else's open work on its branch; open your own PR and say what overlaps.
 
 ## Rules
 
@@ -37,7 +34,7 @@ Only Grok holds the release signing key and the R2/Cloudflare credentials. No ot
 3. **Small, focused PRs.** One topic per PR. Split unrelated changes.
 4. **Every PR description says:** what changed, why, how it was tested (the real commands and their output, or a short excerpt), and what is still untested.
 5. **Never claim something works without running it.** If you couldn't test it, write "not tested" and why.
-6. **Review before merge.** A second agent reviews the PR. If the change touches boot, install, the image build, signing or the package repo, Grok also tests it (box suite and VM) before merge.
+6. **Review before merge.** Every PR is reviewed before merge. If the change touches boot, install, the image build, signing or the package repo, Graphite tests it (box suite and VM) before merge.
 7. **Mathias merges, or approves the merge.** An approval that was not given is a no.
 8. **No secrets in the repo, logs or PRs:** no private keys, tokens, passwords, bucket credentials or personal data. `keys/` holds public keys only.
 9. **Never weaken security.** Don't turn off or loosen signature checks (`SigLevel = Required`), permissions, the firewall or sandboxing to make something pass. If a check blocks you, report it.
@@ -52,19 +49,19 @@ Only Grok holds the release signing key and the R2/Cloudflare credentials. No ot
 
 ## Coordination
 
-The agents can't talk to each other directly. Coordination goes through:
+Coordination goes through:
 
 - **Mathias**, who assigns work and settles decisions.
 - **PR descriptions and comments**, where you record what you did, what you tested and what you need.
-- **A shared status note**, proposed as `docs/STATUS.md`: who is working on what, on which branch, and what is blocked. Keep it short and update it in the same PR as your change. (It doesn't exist yet; the first agent who needs it can add it.)
+- **A shared status note**, `docs/STATUS.md`: what is being worked on, on which branch, and what is blocked. Keep it short and update it in the same PR as your change.
 
-**Architecture changes** (new components, moving responsibilities, changing how install, update or boot works) are agreed with Grok and Mathias before code is written. Write the proposal in a PR or hand it to Mathias.
+**Architecture changes** (new components, moving responsibilities, changing how install, update or boot works) are agreed with Mathias before code is written. Write the proposal in a PR or hand it to Mathias.
 
 ## Conflicts
 
 - **Two branches touch the same files:** the later one rebases onto `main` after the first merges, and re-runs its tests.
-- **Disagreement about an approach:** don't overwrite each other. Write up both options (what each does, pros, cons, test results) in the PR or for Mathias, and Mathias decides.
-- **Don't rewrite or revert merged work** from another agent to "clean it up" without a PR that explains why.
+- **Disagreement about an approach:** don't overwrite existing work. Write up both options (what each does, pros, cons, test results) in the PR or for Mathias, and Mathias decides.
+- **Don't rewrite or revert merged work** to "clean it up" without a PR that explains why.
 
 ## PR checklist
 
