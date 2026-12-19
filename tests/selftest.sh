@@ -184,6 +184,8 @@ case $stage in
   say "STAGE4 after rollback"
   check "cowsay gone after rollback (root restored)" '! command -v cowsay'
   check "pacman usable after rollback (no stale db.lck)" '! test -e /var/lib/pacman/db.lck && pacman -Q base'
+  check "root subvolume is writable after rollback (ro=false)" 'btrfs property get / ro 2>/dev/null | grep -q "ro=false"'
+  check "root filesystem accepts writes after rollback" 'f=/.graphite-rollback-write-test && printf ok > "$f" && [ "$(cat "$f")" = ok ] && rm -f "$f"'
   common_checks
   grub-mkconfig -o /boot/grub/grub.cfg 2>&1 | grep -i "btrfs\|error\|snapshot" | sed "s/^/  grub-mkconfig| /" | tail -6
   check "grub-btrfs still finds snapshots after a rollback" 'grep -q "menuentry\|submenu" /boot/grub/grub-btrfs.cfg'

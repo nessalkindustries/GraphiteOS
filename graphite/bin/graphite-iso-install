@@ -5,8 +5,8 @@
 # Bootloader: GRUB (UEFI) + grub-btrfs for bootable Snapper snapshots.
 # Interactive by default; fully unattended with --yes and all values given.
 #
-# Usage: graphite-iso-install --disk /dev/vda --user NAME [--password PW]
-#          [--luks-pass PW] [--hostname graphite] [--timezone Area/City]
+# Usage: graphite-iso-install --disk /dev/vda --user NAME [--password-file F]
+#          [--luks-pass-file F] [--hostname graphite] [--timezone Area/City]
 #          [--locale en_US.UTF-8] [--keymap us] [--profile full|desktop]
 #          [--nvidia] [--docker-group] [--serial-console] [--selftest FILE] [--yes]
 #          [--password-file F] [--luks-pass-file F]   (first line of F; keeps secrets out of ps)
@@ -17,7 +17,7 @@
 set -Eeuo pipefail
 DISK=""; USERNAME=""; PASSWORD=""; LUKS_PASS=""; HOSTNAME_="graphite"
 TZ_="UTC"; LOCALE="en_US.UTF-8"; KEYMAP="us"; PROFILE="full"; NVIDIA=0; DOCKER_GROUP=0
-SERIAL=0; SELFTEST=""; YES=0; NETWORK_INSTALL=0
+SERIAL=0; SELFTEST=""; YES=0; NETWORK_INSTALL=0; DISK_MODIFIED=0
 IMAGE_DIR=${GRAPHITE_IMAGE_DIR:-/opt/graphite-image}
 IMAGE_SFS=$IMAGE_DIR/graphite-root.sfs
 GRAPHITE_SRC=${GRAPHITE_SRC:-/opt/graphite}
@@ -70,8 +70,8 @@ while (($#)); do
   case $1 in
     --disk) DISK=$2; shift 2 ;;
     --user) USERNAME=$2; shift 2 ;;
-    --password) PASSWORD=$2; shift 2 ;;
-    --luks-pass) LUKS_PASS=$2; shift 2 ;;
+    --password) die "--password exposes secrets in process listings; use --password-file FILE instead" ;;
+    --luks-pass) die "--luks-pass exposes secrets in process listings; use --luks-pass-file FILE instead" ;;
     --password-file) IFS= read -r PASSWORD < "$2" || [[ -n $PASSWORD ]] || die "cannot read $2"; shift 2 ;;
     --luks-pass-file) IFS= read -r LUKS_PASS < "$2" || [[ -n $LUKS_PASS ]] || die "cannot read $2"; shift 2 ;;
     --hostname) HOSTNAME_=$2; shift 2 ;;
@@ -132,8 +132,23 @@ fi
 [[ -n $USERNAME ]] || USERNAME=$(ask "Username")
 [[ -n $PASSWORD ]] || PASSWORD=$(ask_secret "Password for $USERNAME")
 [[ -n $LUKS_PASS ]] || LUKS_PASS=$(ask_secret "Disk encryption passphrase (needed at every boot; write it down)")
+validate_hostname() {
+  local h=$1
+  [[ $h =~ ^[a-zA-Z0-9][a-zA-Z0-9-]{0,62}$ ]] || die "invalid hostname '$h' (use letters, digits and -, max 63 chars)"
+}
+check_disk_target() {
+  local d=$1 dtype
+  dtype=$(lsblk -dn -o TYPE "$d" 2>/dev/null | head -1 || true)
+  case $dtype in
+    disk|loop|"") return 0 ;;
+    part) die "$d is a partition, not a whole disk; specify the parent disk (e.g. /dev/sda or /dev/nvme0n1)" ;;
+    *) die "$d has unsupported device type '$dtype' (expected a whole disk)" ;;
+  esac
+}
 [[ -b $DISK ]] || die "$DISK is not a block device"
+check_disk_target "$DISK"
 [[ $USERNAME =~ ^[a-z_][a-z0-9_-]*$ ]] || die "invalid username"
+validate_hostname "$HOSTNAME_"
 [[ -e /usr/share/zoneinfo/$TZ_ ]] || die "unknown timezone $TZ_"
 # --nvidia installs the open NVIDIA kernel modules, which only support Turing (GTX 16xx / RTX 20xx) and
 # newer. If lspci finds NVIDIA GPUs and none of them is that new, install without it (nouveau) instead
@@ -178,8 +193,34 @@ else
   fi
 fi
 log "install method: $METHOD"
+# Minimum disk size before touching the drive:
+# - Image install with image-info.txt unpacked_bytes: unpacked_bytes + 1 GiB (ESP) + 2 GiB headroom
+# - Otherwise (missing image-info.txt or network install): 16 GiB minimum
+required_disk_bytes() {
+  local unpacked="" gib=$((1024 * 1024 * 1024))
+  if [[ $METHOD == image && -r $IMAGE_DIR/image-info.txt ]]; then
+    unpacked=$(sed -n 's/^unpacked_bytes=//p' "$IMAGE_DIR/image-info.txt" | head -1)
+  fi
+  if [[ $unpacked =~ ^[0-9]+$ ]] && ((unpacked > 0)); then
+    echo $((unpacked + 3 * gib))
+  else
+    echo $((16 * gib))
+  fi
+}
+check_disk_size() {
+  local d=$1 req avail req_g avail_g
+  req=$(required_disk_bytes)
+  avail=$(blockdev --getsize64 "$d" 2>/dev/null || echo 0)
+  [[ $avail =~ ^[0-9]+$ ]] || avail=0
+  if ((avail < req)); then
+    req_g=$(awk -v b="$req" 'BEGIN{printf "%.1f", b / 1073741824}')
+    avail_g=$(awk -v b="$avail" 'BEGIN{printf "%.1f", b / 1073741824}')
+    die "$d is too small (${avail_g} GiB available, at least ${req_g} GiB required); nothing was changed"
+  fi
+}
 bm=$(boot_media_disk)
 [[ -n $bm && $(readlink -f "$DISK") == "$(readlink -f "$bm")" ]] && die "$DISK is the drive this live system booted from; pick another disk"
+check_disk_size "$DISK"
 disk_summary "$DISK"
 if ((! YES)); then
   # name the disk, not just "yes": a typo'd or misremembered target can't be confirmed by habit
@@ -262,7 +303,11 @@ on_exit() {
   local rc=$?
   if ((rc != 0)); then
     echo "graphite-iso-install: install failed at step $STEP/12 (exit $rc); releasing $DISK so it can be retried" >&2
-    echo "graphite-iso-install: nothing was installed. Fix the error above, then 'Try again' (or run graphite-installer reset && graphite-installer start)" >&2
+    if ((DISK_MODIFIED)); then
+      echo "graphite-iso-install: WARNING: $DISK was already modified before this error. Check $INSTALL_LOG (or run 'graphite logs'), fix the error, then 'Try again' (or run graphite-installer reset && graphite-installer start)" >&2
+    else
+      echo "graphite-iso-install: nothing was installed and $DISK was not modified. Fix the error above, then 'Try again' (or run graphite-installer reset && graphite-installer start)" >&2
+    fi
     release_disk
   fi
 }
@@ -270,6 +315,7 @@ on_exit() {
 step "Partitioning $DISK"
 release_disk
 trap on_exit EXIT
+DISK_MODIFIED=1
 # wipe old signatures on every partition first (stale LUKS/btrfs/swap headers would
 # otherwise be re-detected by udev/blkid on the new layout), then the disk itself
 for p in $(lsblk -lnpo NAME "$DISK" | tail -n +2); do wipefs -af "$p" >/dev/null 2>&1 || true; done

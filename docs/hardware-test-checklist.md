@@ -10,7 +10,7 @@ which has the same fields; or copy this list into a blank issue.
 - [ ] GPU(s) (Intel / AMD / NVIDIA, hybrid?):
 - [ ] RAM / disk (NVMe/SATA):
 - [ ] Firmware: UEFI version, Secure Boot on/off
-- [ ] ISO: file name + SHA-256 checked (`sha256sum -c SHA256SUMS`)
+- [ ] ISO: file name + GPG signature & SHA-256 verified (`tools/verify-iso.sh <iso>`, see [docs/verify-iso.md](verify-iso.md))
 - [ ] `cat /opt/graphite/build-info.txt` (live) or `/var/lib/graphite/src/build-info.txt`
 
 ## Live ISO
@@ -60,6 +60,6 @@ which has the same fields; or copy this list into a blank issue.
 
 ## Result
 - [ ] Works as daily driver / works with issues / does not work
-- Issues (with `journalctl -b -p err` excerpts):
+- Issues (attach `graphite logs` bundle or `journalctl -b -p err` excerpts):
 
 Record results in docs/hardware-matrix.md (everything is unverified until a real-hardware test passes).

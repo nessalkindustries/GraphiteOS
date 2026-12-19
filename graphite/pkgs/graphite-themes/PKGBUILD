@@ -7,7 +7,7 @@ pkgver=0.3.0
 pkgdesc="Graphite store themes"
 pkgrel=1
 arch=(any)
-url="https://github.com/Skeleten80/GraphiteOS"
+url="https://github.com/nessalkindustries/GraphiteOS"
 license=(MIT)
 _one() {
   local d="${GRAPHITE_SRC:-$startdir/../..}/store/themes/graphite-$1"

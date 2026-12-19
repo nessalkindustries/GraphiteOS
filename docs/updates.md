@@ -70,3 +70,7 @@ installed (`archlinux-keyring`, `graphite-keyring`) with `pacman -Sy --needed`, 
 against the same databases, with no second refresh. pacman checks every signature before it installs
 anything, so a new or rotated key has to land before the packages signed with it. If the keyring step
 fails, the update stops there. Test: `tests/update-keyring-check.sh`.
+
+## Cleaning up after a rollback
+
+`graphite rollback N` preserves the previous root subvolume as `@.before-rollback-<timestamp>` on the top-level Btrfs volume (`subvolid=5`). Once you confirm the rolled-back system works, reclaim space by removing old `@.before-rollback-*` subvolumes as described in [docs/recovery.md](recovery.md#5-cleaning-up).

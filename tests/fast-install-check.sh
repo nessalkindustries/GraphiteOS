@@ -2,7 +2,7 @@
 # Offline fast install (docs/fast-install.md): image build cleanup, image verification + fallback
 # logic in graphite-iso-install, the GUI backend's offline rule, and the harness switch.
 set -uo pipefail
-cd "$(dirname "$0")/.."
+cd "$(dirname "$0")/.." || exit 1
 fail=0; ok() { echo "ok   $*"; }; bad() { echo "FAIL $*"; fail=1; }
 I=graphite/bin/graphite-iso-install
 T=$(mktemp -d); trap 'rm -rf "$T"' EXIT

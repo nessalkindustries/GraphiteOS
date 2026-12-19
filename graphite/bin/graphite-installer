@@ -13,21 +13,26 @@
 #                                     (fresh install.log each run; the previous one -> install.log.1)
 #   graphite-installer status         state=idle|running|done|failed, step=N/12, last log line
 #   graphite-installer reset          after a failed run: clear exit + log (answers kept) to try again
+#   graphite-installer clear-secrets  scrub plaintext passwords from the answers file and secret files
 # Answers: $GRAPHITE_INSTALLER_DIR/answers (default /tmp/graphite-installer), mode 0600, key=value:
 #   disk user password luks hostname timezone keymap locale profile nvidia method
 #   method=image (default when the ISO has the install image: copy it, no internet needed)
 #   method=network (download + pacstrap; also used automatically when there is no image)
-set -uo pipefail
+set -euo pipefail
 D=${GRAPHITE_INSTALLER_DIR:-/tmp/graphite-installer}
-A=$D/answers; LOG=$D/install.log; RC=$D/exit
+A=$D/answers; LOG=$D/install.log; RC=$D/exit; PIDF=$D/pid
 QS=(qs -c graphite-installer)
 live() { [[ -d /run/archiso ]] || grep -q 'archisobasedir' /proc/cmdline 2>/dev/null; }
-running_win() { pgrep -f 'qs -c graphite-installer' >/dev/null; }
+running_win() { pgrep -f 'qs -c graphite-installer' >/dev/null 2>&1; }
 colors() { local d=$HOME/.config/quickshell/graphite-installer b=$HOME/.config/quickshell/graphite-bar/Colors.qml
   [[ -f $d/Colors.qml || ! -f $b ]] || { mkdir -p "$d"; cp "$b" "$d/Colors.qml"; }; }
-help() { sed -n '2,19p' "$0" | sed 's/^# \{0,1\}//'; }
-get() { sed -n "s/^$1=//p" "$A" 2>/dev/null | head -1; }
-medium() { local s; s=$(findmnt -no SOURCE /run/archiso/bootmnt 2>/dev/null) || return 0; lsblk -no PKNAME "$s" 2>/dev/null | head -1; }
+help() { sed -n '2,20p' "$0" | sed 's/^# \{0,1\}//'; }
+get() { sed -n "s/^$1=//p" "$A" 2>/dev/null | head -1 || true; }
+medium() { local s; s=$(findmnt -no SOURCE /run/archiso/bootmnt 2>/dev/null) || return 0; lsblk -no PKNAME "$s" 2>/dev/null | head -1 || true; }
+clear_secrets() {
+  [[ -f $A ]] && sed -i -e '/^password=/d' -e '/^luks=/d' "$A" 2>/dev/null || true
+  shred -u "$D/pw" "$D/luks" 2>/dev/null || rm -f "$D/pw" "$D/luks"
+}
 
 NET_HOST=${GRAPHITE_NET_CHECK_HOST:-archive.archlinux.org}
 NO_NET="No internet: plug in ethernet or connect Wi-Fi (iwctl, or the Wi-Fi menu in the bar)"
@@ -37,56 +42,95 @@ net() {
      curl -fsS -o /dev/null --connect-timeout 10 --max-time 20 "https://$NET_HOST/" 2>/dev/null; then echo ok
   else echo "error: $NO_NET"; return 1; fi
 }
-IMAGE_SFS=${GRAPHITE_IMAGE_DIR:-/opt/graphite-image}/graphite-root.sfs
+IMAGE_DIR=${GRAPHITE_IMAGE_DIR:-/opt/graphite-image}
+IMAGE_SFS=$IMAGE_DIR/graphite-root.sfs
 has_image() { [[ -f $IMAGE_SFS && -s $IMAGE_SFS.sha256 ]]; }
-busy() { pgrep -f 'graphite-iso-install' >/dev/null && [[ ! -f $RC ]]; }
-rotate() { [[ -f $LOG ]] && mv -f "$LOG" "$LOG.1"; rm -f "$RC"; true; }
+required_disk_bytes() {
+  local meth=${1:-image} unpacked="" gib=$((1024 * 1024 * 1024))
+  if [[ $meth != network && -r $IMAGE_DIR/image-info.txt ]]; then
+    unpacked=$(sed -n 's/^unpacked_bytes=//p' "$IMAGE_DIR/image-info.txt" | head -1 || true)
+  fi
+  if [[ $unpacked =~ ^[0-9]+$ ]] && ((unpacked > 0)); then
+    echo $((unpacked + 3 * gib))
+  else
+    echo $((16 * gib))
+  fi
+}
+busy() {
+  [[ -f $RC ]] && return 1
+  if [[ -f $PIDF ]]; then
+    local pid
+    pid=$(cat "$PIDF" 2>/dev/null || true)
+    [[ $pid =~ ^[0-9]+$ ]] && kill -0 "$pid" 2>/dev/null && return 0
+    return 1
+  fi
+  pgrep -f 'graphite-iso-install' >/dev/null 2>&1
+}
+rotate() { [[ -f $LOG ]] && mv -f "$LOG" "$LOG.1"; rm -f "$RC" "$PIDF"; true; }
 
 check() {
   [[ -f $A ]] || { echo "error: no answers file"; return 1; }
-  local disk user host tz km loc prof e=()
-  disk=$(get disk); user=$(get user); host=$(get hostname); tz=$(get timezone); km=$(get keymap); loc=$(get locale); prof=$(get profile)
-  [[ -b $disk && $(lsblk -dno TYPE "$disk" 2>/dev/null) == disk ]] || e+=("disk: pick a disk")
-  [[ -n $disk && $(basename "$disk") == "$(medium)" ]] && e+=("disk: that is the install medium")
+  local disk user host tz km loc prof meth dtype med avail req req_g avail_g e=()
+  disk=$(get disk); user=$(get user); host=$(get hostname); tz=$(get timezone); km=$(get keymap); loc=$(get locale); prof=$(get profile); meth=$(get method)
+  dtype=$(lsblk -dno TYPE "$disk" 2>/dev/null | head -1 || true)
+  if [[ -b $disk && $dtype == disk ]]; then
+    med=$(medium)
+    [[ -n $med && $(basename "$disk") == "$med" ]] && e+=("disk: that is the install medium")
+    avail=$(lsblk -bdno SIZE "$disk" 2>/dev/null | head -1 || echo 0)
+    [[ $avail =~ ^[0-9]+$ ]] || avail=0
+    req=$(required_disk_bytes "${meth:-image}")
+    if ((avail > 0 && avail < req)); then
+      req_g=$(awk -v b="$req" 'BEGIN{printf "%.1f", b / 1073741824}')
+      avail_g=$(awk -v b="$avail" 'BEGIN{printf "%.1f", b / 1073741824}')
+      e+=("disk: too small (${avail_g} GiB available, need at least ${req_g} GiB)")
+    fi
+  else
+    e+=("disk: pick a disk")
+  fi
   [[ $user =~ ^[a-z_][a-z0-9_-]{0,31}$ && $user != root ]] || e+=("user: lowercase letters, digits, - and _ (not root)")
   [[ -n $(get password) ]] || e+=("password: empty")
-  local l; l=$(get luks); ((${#l} >= 8)) || e+=("encryption passphrase: at least 8 characters")
+  local l; l=$(get luks); (( ${#l} >= 8 )) || e+=("encryption passphrase: at least 8 characters")
   [[ -z $host || $host =~ ^[a-zA-Z0-9][a-zA-Z0-9-]{0,62}$ ]] || e+=("hostname: letters, digits and -")
   [[ -z $tz || ( $tz != *..* && -e /usr/share/zoneinfo/$tz ) ]] || e+=("timezone: unknown $tz")
   [[ -z $km || $km =~ ^[a-zA-Z0-9_-]+$ ]] || e+=("keymap: invalid")
   [[ -z $loc || $loc =~ ^[a-zA-Z_]+\.UTF-8$ ]] || e+=("locale: like en_US.UTF-8")
   [[ -z $prof || $prof == full || $prof == desktop ]] || e+=("profile: full or desktop")
-  local meth; meth=$(get method)
   [[ -z $meth || $meth == image || $meth == network ]] || e+=("method: image or network")
   # internet is optional for an image install (graphite-iso-install verifies the image itself)
   if [[ $meth == network ]] || ! has_image; then net >/dev/null || e+=("$NO_NET"); fi
-  if ((${#e[@]})); then printf 'error: %s\n' "${e[@]}"; return 1; fi
+  if (( ${#e[@]} )); then printf 'error: %s\n' "${e[@]}"; return 1; fi
   echo ok
 }
 
 case ${1:-} in
   auto) live && ! running_win && { colors; setsid -f "${QS[@]}" >/dev/null 2>&1; }; true ;;
   open) colors; running_win || setsid -f "${QS[@]}" >/dev/null 2>&1 ;;
-  close) pkill -f 'qs -c graphite-installer' 2>/dev/null; true ;;
+  close) clear_secrets; pkill -f 'qs -c graphite-installer' 2>/dev/null || true ;;
+  clear-secrets) clear_secrets ;;
   disks)
     m=$(medium)
     lsblk -dpno NAME,SIZE,TYPE,RO,MODEL -e 7,11 2>/dev/null | awk -v m="/dev/$m" -v OFS='\t' '$3 == "disk" && $4 == 0 && $1 != m { model = ""; for (i = 5; i <= NF; i++) model = model (i > 5 ? " " : "") $i; print $1, $2, (model ? model : "disk") }' ;;
   defaults)
-    tz=$(timedatectl show -p Timezone --value 2>/dev/null); echo "timezone=${tz:-UTC}"
-    echo "keymap=$(localectl status 2>/dev/null | sed -n 's/.*VC Keymap: *//p' | grep -v n/a || echo us)"
+    tz=$(timedatectl show -p Timezone --value 2>/dev/null || true); echo "timezone=${tz:-UTC}"
+    km=$(localectl status 2>/dev/null | sed -n 's/.*VC Keymap: *//p' | grep -v n/a || true); echo "keymap=${km:-us}"
     echo "locale=en_US.UTF-8"; echo "hostname=graphite"; echo "profile=full"
     has_image && echo "method=image" || echo "method=network"
     # NVIDIA driver on only for Turing (GTX 16xx / RTX 20xx) or newer: the open modules do not support older cards
-    [[ $(graphite-gpu nvidia-support 2>/dev/null) == modern ]] && echo "nvidia=1" || echo "nvidia=0" ;;
-  answers) umask 077; mkdir -p "$D"; grep -E '^(disk|user|password|luks|hostname|timezone|keymap|locale|profile|nvidia|method)=' > "$A"; chmod 600 "$A"; check ;;
+    nv=$(graphite-gpu nvidia-support 2>/dev/null || true)
+    [[ $nv == modern ]] && echo "nvidia=1" || echo "nvidia=0" ;;
+  answers)
+    umask 077; mkdir -p "$D"
+    grep -E '^(disk|user|password|luks|hostname|timezone|keymap|locale|profile|nvidia|method)=' > "$A" || true
+    chmod 600 "$A"
+    if ! check; then clear_secrets; exit 1; fi ;;
   check) check ;;
   net) net ;;
   reset)
     if busy; then echo "error: an install is running"; exit 1; fi
-    rotate; echo "reset" ;;
+    clear_secrets; rotate; echo "reset" ;;
   start)
     if busy; then echo "error: an install is already running"; exit 1; fi
-    check >/dev/null || { check; exit 1; }
+    if ! check >/dev/null; then check || true; clear_secrets; exit 1; fi
     umask 077; mkdir -p "$D"; get password > "$D/pw"; get luks > "$D/luks"; rotate
     args=(--disk "$(get disk)" --user "$(get user)" --password-file "$D/pw" --luks-pass-file "$D/luks" --yes
           --hostname "$(get hostname)" --timezone "$(get timezone)" --keymap "$(get keymap)" --locale "$(get locale)" --profile "$(get profile)")
@@ -99,16 +143,19 @@ case ${1:-} in
       else [[ ${args[i]} == --* ]] && clean+=("${args[i]}"); i=$((i + 1)); fi
     done
     sed -i -e '/^password=/d' -e '/^luks=/d' "$A"
-    setsid -f sh -c 'sudo -n graphite-iso-install "$@" >"$0" 2>&1; echo $? >"$0.rc"; mv "$0.rc" "'"$RC"'"; shred -u "'"$D"'/pw" "'"$D"'/luks" 2>/dev/null || rm -f "'"$D"'/pw" "'"$D"'/luks"' "$LOG" "${clean[@]}" >/dev/null 2>&1
+    setsid -f sh -c 'echo $$ > "'"$PIDF"'"; sudo -n graphite-iso-install "$@" >"$0" 2>&1; rc=$?; echo "$rc" >"$0.rc"; mv "$0.rc" "'"$RC"'"; rm -f "'"$PIDF"'"; shred -u "'"$D"'/pw" "'"$D"'/luks" 2>/dev/null || rm -f "'"$D"'/pw" "'"$D"'/luks"' "$LOG" "${clean[@]}" >/dev/null 2>&1
     echo "started" ;;
   status)
-    if [[ -f $RC ]]; then [[ $(cat "$RC") == 0 ]] && echo state=done || echo state=failed
-    elif [[ -f $LOG ]]; then echo state=running; else echo state=idle; fi
+    if [[ -f $RC ]]; then [[ $(cat "$RC" 2>/dev/null || echo 1) == 0 ]] && echo state=done || echo state=failed
+    elif busy; then echo state=running
+    elif [[ -f $LOG || -f $PIDF ]]; then echo state=failed
+    else echo state=idle; fi
     if [[ -f $LOG ]]; then
-      n=$(sed 's/\x1b\[[0-9;]*m//g' "$LOG" | grep -aoE '^==> \[[0-9]+/12\]' | tail -1 | grep -oE '[0-9]+' | head -1)
+      n=$(sed 's/\x1b\[[0-9;]*m//g' "$LOG" | grep -aoE '^==> \[[0-9]+/12\]' | tail -1 | grep -oE '[0-9]+' | head -1 || true)
       n=${n:-0}; ((n > 12)) && n=12
       echo "step=$n/12"
-      echo "last=$(sed 's/\x1b\[[0-9;]*m//g' "$LOG" | grep -a '^==> \[\|error' | tail -1 | sed 's/^==> \[[0-9]*\/12\] //')"
+      last=$(sed 's/\x1b\[[0-9;]*m//g' "$LOG" | grep -a '^==> \[\|error' | tail -1 | sed 's/^==> \[[0-9]*\/12\] //' || true)
+      echo "last=$last"
     fi ;;
   -h|--help|help) help ;;
   *) help >&2; exit 1 ;;

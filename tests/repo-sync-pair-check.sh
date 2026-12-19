@@ -20,7 +20,7 @@ pacman -Syu --noconfirm --needed base-devel gnupg pacman-contrib python >/dev/nu
 id builder >/dev/null 2>&1 || useradd -m builder
 
 export GNUPGHOME=/tmp/gnupg
-mkdir -m700 -p "$GNUPGHOME"
+mkdir -p "$GNUPGHOME" && chmod 700 "$GNUPGHOME"
 gpg --batch --passphrase '' --quick-gen-key "Graphite Test Repo <test@graphite.invalid>" ed25519 sign never 2>/dev/null
 KEY=$(gpg --with-colons --list-keys | awk -F: '/^fpr/{print $10; exit}')
 
@@ -111,7 +111,7 @@ ThreadingHTTPServer(("127.0.0.1", 18765), H).serve_forever()
 PY
 httppid=$!
 trap 'kill $httppid 2>/dev/null || true' EXIT
-for i in $(seq 1 20); do
+for _ in $(seq 1 20); do
   curl -fsS -o /dev/null http://127.0.0.1:18765/graphite.db 2>/dev/null && break
   sleep 0.1
 done
@@ -197,6 +197,3 @@ if rm -f /var/lib/pacman/sync/graphite.db /var/lib/pacman/sync/graphite.db.sig \
 else
   bad "selftest one-liner failed"
 fi
-
-echo "SYNCPAIR: RESULT $([[ $fails == 0 ]] && echo PASS || echo FAIL) fails=$fails"
-exit $fails

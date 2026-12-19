@@ -1,8 +1,12 @@
 # Engineering status
 
+Graphite is the sole AI builder on GraphiteOS under Mathias Klassen (owner). See [GRAPHITE_AI_ENGINEERING_PROTOCOL.md](../GRAPHITE_AI_ENGINEERING_PROTOCOL.md).
+
 | Assignment | Owner | Branch | State |
 |---|---|---|---|
-| GRAPHITE-E003 automated validation | ChatGPT (Neptune) | tests/automated-validation | PR for Grok review; local prototype checks only; merge and dispatch await separate owner approval |
-| GRAPHITE-E003.1 squashfs round-trip CI failure | Grok | fix/squashfs-roundtrip-diagnostics | PR open: test-environment issue (non-root unsquashfs clears setuid by design), not an installer defect; split checks + root/xattr/capability checks; no Actions run |
+| GRAPHITE-E003 automated validation | Graphite | tests/automated-validation | Merged (PR #94); manual-dispatch Actions only |
+| GRAPHITE-E003.1 squashfs round-trip CI diagnostics | Graphite | fix/squashfs-roundtrip-diagnostics | Merged (PR #95): non-root unsquashfs clears setuid by design; split checks + root/xattr/capability checks |
+| Sole AI builder protocol update | Graphite | docs/protocol-sole-builder | Merged (PR #96) |
+| Core OS audit hardening & fixes | Graphite | hardening/audit-fixes | PR open: P0/P1/P2 safety, installer hardening, diagnostics, docs, and shellcheck cleanup |
 
-Other agents' current work is not asserted here. GraphiteOS remains ALPHA.
+GraphiteOS remains ALPHA until real-hardware testing passes.
