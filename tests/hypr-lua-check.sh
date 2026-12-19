@@ -13,10 +13,9 @@ local function any() return setmetatable({}, { __index = function() return any()
   __call = function() calls = calls + 1; return any() end }) end
 hl = any(); dofile(arg[1]); io.write(calls)
 L
-for f in graphite/templates/hypr-lua/hyprland.lua; do
-  [[ -z $LUAC ]] || "$LUAC" -p "$f" && ok "syntax $f" || bad "syntax $f"
-  n=$(HOME=$t "$LUA" "$t/stub.lua" "$f" 2>/dev/null) && ok "dry run $f ($n hl calls)" || bad "dry run $f"
-done
+f=graphite/templates/hypr-lua/hyprland.lua
+[[ -z $LUAC ]] || "$LUAC" -p "$f" && ok "syntax $f" || bad "syntax $f"
+n=$(HOME=$t "$LUA" "$t/stub.lua" "$f" 2>/dev/null) && ok "dry run $f ($n hl calls)" || bad "dry run $f"
 sed -e 's/{{name}}/test/' -e 's/{{[a-z0-9]*\.hex}}/112233/g' graphite/templates/hyprland.lua.tpl > "$t/theme.lua"
 "$LUA" "$t/stub.lua" "$t/theme.lua" >/dev/null && ok "theme template renders to valid Lua" || bad "theme template"
 for v in 0.55:conf 0.56:conf 0.57:lua 0.58:lua 1.0:lua; do
@@ -43,8 +42,8 @@ mkdir -p "$t/home/.config/graphite/current"; cp "$t/theme.lua" "$t/home/.config/
 n2=$(HOME=$t/home "$LUA" "$t/stub.lua" graphite/templates/hypr-lua/hyprland.lua)
 [[ $n2 -gt $n ]] && ok "hyprland.lua loads theme + settings ($n -> $n2 hl calls)" || bad "optional files not loaded ($n -> $n2)"
 # Super+K: same keys and descriptions from both configs
-a=$(PATH=$PWD/graphite/bin:$PATH WAYLAND_DISPLAY= graphite/bin/graphite-keybinds graphite/config/hypr/hyprland.conf | sort)
-b=$(PATH=$PWD/graphite/bin:$PATH WAYLAND_DISPLAY= graphite/bin/graphite-keybinds graphite/templates/hypr-lua/hyprland.lua | sort)
+a=$(PATH=$PWD/graphite/bin:$PATH WAYLAND_DISPLAY="" graphite/bin/graphite-keybinds graphite/config/hypr/hyprland.conf | sort)
+b=$(PATH=$PWD/graphite/bin:$PATH WAYLAND_DISPLAY="" graphite/bin/graphite-keybinds graphite/templates/hypr-lua/hyprland.lua | sort)
 [[ -n $b && $a == "$b" ]] && ok "Super+K list identical for .conf and .lua ($(grep -c . <<<"$b") lines)" || { bad "Super+K lists differ"; diff <(echo "$a") <(echo "$b") || true; }
 # graphite-hypr-dispatch: Lua dispatcher syntax under the Lua provider, round-trips quoting
 printf '#!/bin/sh\nprintf "%%s\\n" "$*" >> %s/hc.log; [ "$1" = status ] && echo "{\\"configProvider\\": \\"lua\\"}"; [ "$1" = dispatch ] && echo ok; exit 0\n' "$t" > "$t/bin/hyprctl"

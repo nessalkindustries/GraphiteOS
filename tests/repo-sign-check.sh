@@ -12,11 +12,11 @@ if [[ ${1:-} != --inside ]]; then
 fi
 fails=0; ok() { echo "REPOCHECK: ok   $*"; }; bad() { echo "REPOCHECK: FAIL $*"; fails=$((fails+1)); }
 pacman -Syu --noconfirm --needed base-devel git >/dev/null
-export GNUPGHOME=/tmp/gnupg; mkdir -m700 -p $GNUPGHOME
+export GNUPGHOME=/tmp/gnupg; mkdir -p "$GNUPGHOME" && chmod 700 "$GNUPGHOME"
 gpg --batch --passphrase '' --quick-gen-key "Graphite Test Repo <test@graphite.invalid>" ed25519 sign never 2>/dev/null
 KEY=$(gpg --with-colons --list-keys | awk -F: '/^fpr/{print $10; exit}')
 cp -r /src /tmp/src
-export SOURCE_DATE_EPOCH=$(git -C /tmp/src log -1 --format=%ct 2>/dev/null || echo 1761100000)
+SOURCE_DATE_EPOCH=$(git -C /tmp/src log -1 --format=%ct 2>/dev/null || echo 1761100000); export SOURCE_DATE_EPOCH
 for n in 1 2; do GRAPHITE_SIGN_KEY=$KEY REPO_OUT=/tmp/repo$n /tmp/src/tools/build-repo.sh >/dev/null; done
 for f in /tmp/repo1/*.pkg.tar.zst; do
   if cmp -s "$f" "/tmp/repo2/$(basename "$f")"; then ok "reproducible $(basename "$f")"; else bad "not reproducible $(basename "$f")"; fi
