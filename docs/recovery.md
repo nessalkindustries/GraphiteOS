@@ -57,7 +57,7 @@ sudo umount /mnt
 - `graphite update` takes a labelled pre-update snapshot
 - snap-pac pairs are created
 - the GRUB snapshot submenu boots read-only
-- `graphite rollback` removes a package installed after the snapshot
+- `graphite rollback` restores `@` as writable (`ro=false`), accepts writes on `/`, and removes a package installed after the snapshot
 - grub-btrfs entries still exist after a rollback
 
 `--profile quick` is a shorter developer path: one install, one boot, and the core selftest. It does **not** verify snapshot boot or rollback. See [tests/README.md](../tests/README.md).

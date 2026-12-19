@@ -178,8 +178,34 @@ else
   fi
 fi
 log "install method: $METHOD"
+# Minimum disk size before touching the drive:
+# - Image install with image-info.txt unpacked_bytes: unpacked_bytes + 1 GiB (ESP) + 2 GiB headroom
+# - Otherwise (missing image-info.txt or network install): 16 GiB minimum
+required_disk_bytes() {
+  local unpacked="" gib=$((1024 * 1024 * 1024))
+  if [[ $METHOD == image && -r $IMAGE_DIR/image-info.txt ]]; then
+    unpacked=$(sed -n 's/^unpacked_bytes=//p' "$IMAGE_DIR/image-info.txt" | head -1)
+  fi
+  if [[ $unpacked =~ ^[0-9]+$ ]] && ((unpacked > 0)); then
+    echo $((unpacked + 3 * gib))
+  else
+    echo $((16 * gib))
+  fi
+}
+check_disk_size() {
+  local d=$1 req avail req_g avail_g
+  req=$(required_disk_bytes)
+  avail=$(blockdev --getsize64 "$d" 2>/dev/null || echo 0)
+  [[ $avail =~ ^[0-9]+$ ]] || avail=0
+  if ((avail < req)); then
+    req_g=$(awk -v b="$req" 'BEGIN{printf "%.1f", b / 1073741824}')
+    avail_g=$(awk -v b="$avail" 'BEGIN{printf "%.1f", b / 1073741824}')
+    die "$d is too small (${avail_g} GiB available, at least ${req_g} GiB required); nothing was changed"
+  fi
+}
 bm=$(boot_media_disk)
 [[ -n $bm && $(readlink -f "$DISK") == "$(readlink -f "$bm")" ]] && die "$DISK is the drive this live system booted from; pick another disk"
+check_disk_size "$DISK"
 disk_summary "$DISK"
 if ((! YES)); then
   # name the disk, not just "yes": a typo'd or misremembered target can't be confirmed by habit
