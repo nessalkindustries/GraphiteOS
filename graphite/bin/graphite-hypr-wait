@@ -11,7 +11,7 @@ fi
 for _ in $(seq 900); do   # up to 3 min: a slow VM takes long to bring up the first output
   if [[ -z ${WAYLAND_DISPLAY:-} ]]; then
     WAYLAND_DISPLAY=$(hyprctl instances -j 2>/dev/null | sed -n 's/.*"wl_socket": *"\([^"]*\)".*/\1/p' | head -1)
-    [[ -n $WAYLAND_DISPLAY ]] || WAYLAND_DISPLAY=$(cd "$RT" 2>/dev/null && ls -1t wayland-[0-9]* 2>/dev/null | grep -v lock | head -1)
+    [[ -n $WAYLAND_DISPLAY ]] || WAYLAND_DISPLAY=$(find "$RT" -maxdepth 1 -type s -name 'wayland-[0-9]*' -printf '%T@ %f\n' 2>/dev/null | sort -rn | head -1 | awk '{print $2}')
     [[ -n $WAYLAND_DISPLAY ]] && export WAYLAND_DISPLAY
   fi
   [[ -n ${WAYLAND_DISPLAY:-} && -S ${XDG_RUNTIME_DIR:-/run/user/$UID}/$WAYLAND_DISPLAY ]] && hyprctl monitors >/dev/null 2>&1 && break

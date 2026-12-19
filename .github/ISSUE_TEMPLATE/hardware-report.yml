@@ -38,7 +38,7 @@ body:
     attributes:
       label: Checksum
       options:
-        - label: "I checked the ISO with `sha256sum -c SHA256SUMS`"
+        - label: "I verified the ISO signature and checksum with `tools/verify-iso.sh` (docs/verify-iso.md)"
   - type: textarea
     id: buildinfo
     attributes:

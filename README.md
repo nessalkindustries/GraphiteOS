@@ -4,8 +4,8 @@ An opinionated Arch Linux + **Hyprland** system for **gaming** and **programming
 The palette is graphite and dark grey with a single teal accent (`#5eead4`).
 
 Graphite has two install paths, and both come from one source tree, `graphite/`:
-1. **ISO.** The archiso profile in this repo embeds `graphite/` at `/opt/graphite`. The live session is set up by `install.sh --live`. `sudo graphite-iso-install` runs archinstall, copies `/opt/graphite` into the new system and runs `install.sh` there.
-2. **Install script on top of Arch.** Run `sudo ./graphite/install.sh --user "$USER"` from a checkout. Your user is not added to the `docker` group (members of it are root without a password); pass `--docker-group` if you want it. Re-running never removes an existing membership. `graphite/boot.sh` is the future `curl | bash` bootstrap. It is a stub for now because the repo is private.
+1. **ISO.** The archiso profile in this repo embeds `graphite/` at `/opt/graphite`. The live session is set up by `install.sh --live`. `sudo graphite-iso-install` runs Graphite's own disk installer (fast image copy by default, or `--network-install` via pacstrap), copies `/opt/graphite` into the new system and runs `install.sh` there.
+2. **Install script on top of Arch.** Run `sudo ./graphite/install.sh --user "$USER"` from a checkout. Your user is not added to the `docker` group (members of it are root without a password); pass `--docker-group` if you want it. Re-running never removes an existing membership. `graphite/boot.sh` is a bootstrap helper that clones the public repo (`https://github.com/nessalkindustries/GraphiteOS`) to `/opt/graphite` and runs `install.sh`.
 
 Contributing with an AI agent? Read [GRAPHITE_AI_ENGINEERING_PROTOCOL.md](GRAPHITE_AI_ENGINEERING_PROTOCOL.md) first.
 
@@ -26,7 +26,7 @@ Contributing with an AI agent? Read [GRAPHITE_AI_ENGINEERING_PROTOCOL.md](GRAPHI
 ## Using Graphite
 ```sh
 graphite help            # command center
-graphite update          # code update (stub until a public remote exists), pacman -Syu, pending migrations
+graphite update          # Arch news check, snapshot, pacman -Syu, pending migrations
 graphite migrate --pending
 graphite keybinds
 ```

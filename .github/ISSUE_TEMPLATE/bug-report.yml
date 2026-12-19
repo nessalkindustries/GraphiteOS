@@ -1,0 +1,42 @@
+name: Bug report
+description: Report a bug or failed install in GraphiteOS (attach a graphite logs bundle)
+title: "[Bug] "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Please collect a diagnostic bundle before filing by running `graphite logs`
+        (writes `/tmp/graphite-logs-<timestamp>.tar.gz`, excluding passwords and secrets).
+  - type: textarea
+    id: summary
+    attributes:
+      label: What happened?
+      description: A clear description of the bug or failure.
+    validations: {required: true}
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      placeholder: |
+        1. Boot the GraphiteOS ISO ...
+        2. Run ...
+        3. Observe ...
+    validations: {required: true}
+  - type: textarea
+    id: expected
+    attributes:
+      label: Expected behavior
+    validations: {required: true}
+  - type: input
+    id: version
+    attributes:
+      label: GraphiteOS version / ISO filename
+      placeholder: "graphite-2026.12.14-x86_64.iso"
+    validations: {required: true}
+  - type: textarea
+    id: logs
+    attributes:
+      label: Diagnostic logs (`graphite logs` / `journalctl -b -p err`)
+      description: Attach the tarball produced by `graphite logs` or paste relevant error lines below.
+      render: text

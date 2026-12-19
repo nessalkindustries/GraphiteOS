@@ -40,6 +40,7 @@ Usage: graphite <command> [args]
   rollback N                  make snapshot N the new root (reboot afterwards)
   secureboot status|plan|setup|sign|verify   opt-in Secure Boot with sbctl (docs/secure-boot.md)
   doctor                      health checks (services, portals, snapshots, firewall, zram, repo signatures, disk space, GPU driver)
+  logs [PATH]                 collect a diagnostic tarball (default /tmp/graphite-logs-*.tar.gz; no secrets)
   install [args]              run the installer (install.sh)
   version | debug | help
 HELP
@@ -274,6 +275,15 @@ rollback() {
   snapper -c root create -d "before rollback to $n" -c number >/dev/null 2>&1 || true
   mv "$top/@" "$top/@.before-rollback-$ts"
   btrfs subvolume snapshot "$snap" "$top/@" >/dev/null
+  # Snapper snapshots are read-only; explicitly ensure the rolled-back @ subvolume is writable.
+  btrfs property set -ts "$top/@" ro false >/dev/null 2>&1 || true
+  local ro_state
+  ro_state=$(btrfs property get -ts "$top/@" ro 2>/dev/null || true)
+  if [[ $ro_state == *ro=true* ]]; then
+    umount "$top"; rmdir "$top"
+    echo "error: rolled-back root subvolume is still read-only ($ro_state)" >&2
+    exit 1
+  fi
   # snap-pac "pre" snapshots are taken mid-transaction and contain pacman's lock
   rm -f "$top/@/var/lib/pacman/db.lck"
   # the kernel and initramfs live on the ESP (/boot) and are NOT rolled back
@@ -430,6 +440,68 @@ bar() {
   esac
 }
 
+# --- logs: diagnostic bundle for bug / hardware reports (never includes secrets) ---
+logs() {
+  local dest=${1:-} ts out tmp logsrc
+  ts=$(date +%Y%m%d-%H%M%S)
+  if [[ -z $dest ]]; then
+    out="/tmp/graphite-logs-$ts.tar.gz"
+  elif [[ -d $dest ]]; then
+    out="${dest%/}/graphite-logs-$ts.tar.gz"
+  else
+    mkdir -p "$(dirname "$dest")"
+    out="$dest"
+  fi
+  tmp=$(umask 077; mktemp -d)
+  # shellcheck disable=SC2064  # expand $tmp now so RETURN trap cleans this invocation's temp dir
+  trap "rm -rf '$tmp'" RETURN
+  {
+    echo "timestamp: $(date -Is 2>/dev/null || date)"
+    echo "graphite_version: $(cat "$GRAPHITE_PATH/VERSION" 2>/dev/null || echo dev)"
+    echo "kernel: $(uname -a 2>/dev/null || true)"
+    echo "--- /etc/os-release ---"
+    cat /etc/os-release 2>/dev/null || true
+    echo "--- /usr/lib/graphite-release ---"
+    cat /usr/lib/graphite-release 2>/dev/null || true
+    for bf in /opt/graphite/build-info.txt /var/lib/graphite/src/build-info.txt; do
+      if [[ -r $bf ]]; then
+        echo "--- $bf ---"
+        cat "$bf" 2>/dev/null || true
+        break
+      fi
+    done
+  } > "$tmp/system.txt"
+  {
+    if command -v lspci >/dev/null 2>&1; then
+      echo "--- lspci -nnk ---"
+      lspci -nnk 2>/dev/null || lspci 2>/dev/null || true
+    fi
+    if command -v lsblk >/dev/null 2>&1; then
+      echo "--- lsblk ---"
+      lsblk -o NAME,SIZE,TYPE,FSTYPE,MOUNTPOINTS,MODEL 2>/dev/null || lsblk 2>/dev/null || true
+    fi
+    if command -v ip >/dev/null 2>&1; then
+      echo "--- ip -br a ---"
+      ip -br a 2>/dev/null || true
+    fi
+  } > "$tmp/hardware.txt"
+  doctor > "$tmp/doctor.txt" 2>&1 || true
+  if command -v journalctl >/dev/null 2>&1; then
+    journalctl -b --no-pager -n 500 > "$tmp/journal-boot.txt" 2>&1 || true
+    journalctl -b -p err --no-pager > "$tmp/journal-errors.txt" 2>&1 || true
+  fi
+  # Copy install log if present (never installer answers, pw, or luks secret files).
+  for logsrc in "${GRAPHITE_INSTALL_LOG:-/tmp/graphite-install.log}" /tmp/graphite-installer/install.log /var/log/graphite-install.log; do
+    if [[ -r $logsrc && -f $logsrc ]]; then
+      sed -E '/^(password|luks)=/d' "$logsrc" > "$tmp/install-log.txt" 2>/dev/null || true
+      break
+    fi
+  done
+  ( umask 077; tar -czf "$out" -C "$tmp" . )
+  chmod 600 "$out" 2>/dev/null || true
+  echo "$out"
+}
+
 cmd=${1:-help}; shift || true
 case $cmd in
   update) update "$@" ;;
@@ -454,6 +526,7 @@ case $cmd in
   splash) splash "$@" ;;
   secureboot) exec graphite-secureboot "$@" ;;
   doctor) doctor ;;
+  logs) logs "$@" ;;
   install) exec "$GRAPHITE_PATH/install.sh" "$@" ;;
   version) cat "$GRAPHITE_PATH/VERSION" ;;
   debug)

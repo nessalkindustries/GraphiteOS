@@ -64,28 +64,30 @@ valid() {
 # reloads/logins). A full `hyprctl reload` re-applies monitors, theme and animations and can
 # take longer than any sane timeout on a slow machine, so it is only the fallback.
 apply() {
-  local k=$1 v=$2 kw
+  local k=$1 v=$2
   case $k in    # accessibility: GTK/libadwaita read these live (no Hyprland reload)
     text_scale) command -v gsettings >/dev/null && timeout 10 gsettings set org.gnome.desktop.interface text-scaling-factor "$v" 2>/dev/null; return 0 ;;
     high_contrast) command -v gsettings >/dev/null && timeout 10 gsettings set org.gnome.desktop.a11y.interface high-contrast "$v" 2>/dev/null; return 0 ;;
   esac
+  local lua_expr=""
+  local -a kw_args=()
   case $k in
-    sensitivity|follow_mouse|kb_layout) kw="input:$k $v" ;;
-    natural_scroll) kw="input:touchpad:natural_scroll $v" ;;
-    kb_variant) [[ -n $v ]] && kw="input:kb_variant $v" ;;
-    scale) kw="monitor ,preferred,auto,$([[ $v == auto ]] && echo 1 || echo "$v")" ;;
+    sensitivity|follow_mouse|kb_layout) kw_args=("input:$k" "$v") ;;
+    natural_scroll) kw_args=("input:touchpad:natural_scroll" "$v") ;;
+    kb_variant) [[ -n $v ]] && kw_args=("input:kb_variant" "$v") ;;
+    scale) kw_args=("monitor" ",preferred,auto,$([[ $v == auto ]] && echo 1 || echo "$v")") ;;
   esac
   if [[ $(graphite-hypr-config provider 2>/dev/null) == lua ]]; then   # 0.57+: no `keyword`, use eval
     case $k in
-      sensitivity|follow_mouse) kw="hl.config({ input = { $k = $v } })" ;;
-      kb_layout|kb_variant) kw="hl.config({ input = { $k = $(luastr "$v") } })" ;;
-      natural_scroll) kw="hl.config({ input = { touchpad = { natural_scroll = $v } } })" ;;
-      scale) kw="hl.monitor({ output = \"\", mode = \"preferred\", position = \"auto\", scale = $([[ $v == auto ]] && echo 1 || echo "$v") })" ;;
+      sensitivity|follow_mouse) lua_expr="hl.config({ input = { $k = $v } })" ;;
+      kb_layout|kb_variant) lua_expr="hl.config({ input = { $k = $(luastr "$v") } })" ;;
+      natural_scroll) lua_expr="hl.config({ input = { touchpad = { natural_scroll = $v } } })" ;;
+      scale) lua_expr="hl.monitor({ output = \"\", mode = \"preferred\", position = \"auto\", scale = $([[ $v == auto ]] && echo 1 || echo "$v") })" ;;
     esac
-    timeout 30 hyprctl eval "$kw" 2>/dev/null | grep -qx ok && return 0
+    timeout 30 hyprctl eval "$lua_expr" 2>/dev/null | grep -qx ok && return 0
     timeout 60 hyprctl reload config-only >/dev/null 2>&1 || true; return 0
   fi
-  if [[ -n ${kw:-} ]] && timeout 30 hyprctl keyword $kw 2>/dev/null | grep -qx ok; then return 0; fi
+  if (( ${#kw_args[@]} )) && timeout 30 hyprctl keyword "${kw_args[@]}" 2>/dev/null | grep -qx ok; then return 0; fi
   timeout 60 hyprctl reload config-only >/dev/null 2>&1 || true
 }
 

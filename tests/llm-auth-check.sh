@@ -5,7 +5,7 @@
 # clear error; a key file that isn't private is ignored. Offline: fake llama-server + mock server.
 # shellcheck disable=SC2015
 set -uo pipefail
-cd "$(dirname "$0")/.."
+cd "$(dirname "$0")/.." || exit 1
 A=graphite/agent/graphite-agent
 okn=0 fails=0; ok() { echo "ok   $1"; okn=$((okn+1)); }; bad() { echo "FAIL $1"; fails=$((fails+1)); }
 t=$(mktemp -d); mock=""; trap 'kill $mock 2>/dev/null; rm -rf "$t"' EXIT

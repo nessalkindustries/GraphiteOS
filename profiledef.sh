@@ -3,7 +3,7 @@
 
 iso_name="graphite"
 iso_label="GRAPHITE_$(date --date="@${SOURCE_DATE_EPOCH:-$(date +%s)}" +%Y%m)"
-iso_publisher="Graphite <https://github.com/Skeleten80/GraphiteOS>"
+iso_publisher="Graphite <https://github.com/nessalkindustries/GraphiteOS>"
 iso_application="Graphite Live (Hyprland)"
 iso_version="$(date --date="@${SOURCE_DATE_EPOCH:-$(date +%s)}" +%Y.%m.%d)"
 install_dir="graphite"

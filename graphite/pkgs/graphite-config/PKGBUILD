@@ -6,7 +6,7 @@ pkgver=0.3.0
 pkgrel=36
 pkgdesc="Graphite defaults: CLI, themes, user config skeleton, system drop-ins"
 arch=(any)
-url="https://github.com/Skeleten80/GraphiteOS"
+url="https://github.com/nessalkindustries/GraphiteOS"
 license=(MIT OFL-1.1)
 depends=(bash curl python sudo nftables zram-generator power-profiles-daemon
          snapper snap-pac grub-btrfs inotify-tools pacman-contrib reflector

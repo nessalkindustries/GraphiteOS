@@ -5,7 +5,7 @@ pkgname=(graphite-desktop graphite-gaming graphite-dev graphite-nvidia graphite-
 pkgver=0.3.0
 pkgrel=13
 arch=(any)
-url="https://github.com/Skeleten80/GraphiteOS"
+url="https://github.com/nessalkindustries/GraphiteOS"
 license=(MIT)
 
 _list() { sed -e 's/#.*//' -e '/^[[:space:]]*$/d' "${GRAPHITE_SRC:-$startdir/../..}/packages/$1.txt"; }

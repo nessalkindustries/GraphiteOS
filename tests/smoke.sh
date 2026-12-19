@@ -1,16 +1,17 @@
 #!/bin/bash
 # Desktop smoke test, run as the logged-in user in the harness screenshot boot.
 # Prints "SMOKE: ok|FAIL <name>" lines and a final "SMOKE: DONE fails=N".
-export XDG_RUNTIME_DIR=/run/user/$(id -u)
+XDG_RUNTIME_DIR=/run/user/$(id -u); export XDG_RUNTIME_DIR
 # Use the Hyprland instance that answers (newest first). After a VM stall the session can be
 # restarted, leaving a dead instance dir behind; wait up to 3 min for a live one.
 for _ in $(seq 90); do
-  for HYPRLAND_INSTANCE_SIGNATURE in $(ls -t "$XDG_RUNTIME_DIR/hypr" 2>/dev/null); do
+  while IFS= read -r HYPRLAND_INSTANCE_SIGNATURE; do
+    [[ -n $HYPRLAND_INSTANCE_SIGNATURE ]] || continue
     export HYPRLAND_INSTANCE_SIGNATURE; timeout 5 hyprctl version >/dev/null 2>&1 && break 2
-  done; sleep 2
+  done < <(find "$XDG_RUNTIME_DIR/hypr" -mindepth 1 -maxdepth 1 -printf '%T@ %f\n' 2>/dev/null | sort -rn | awk '{print $2}'); sleep 2
 done
 echo "SMOKE: diag instance=$HYPRLAND_INSTANCE_SIGNATURE of $(ls "$XDG_RUNTIME_DIR/hypr" 2>/dev/null | wc -l) up=$(cut -d' ' -f1 /proc/uptime)"
-WAYLAND_DISPLAY=$(ls "$XDG_RUNTIME_DIR" | grep -E '^wayland-[0-9]+$' | head -1); export WAYLAND_DISPLAY
+WAYLAND_DISPLAY=$(find "$XDG_RUNTIME_DIR" -maxdepth 1 -type s -name 'wayland-[0-9]*' -printf '%f\n' 2>/dev/null | head -1); export WAYLAND_DISPLAY
 wblog=$XDG_RUNTIME_DIR/graphite-waybar.log
 qslog=$XDG_RUNTIME_DIR/qs.cur
 # Hyprland 0.56 `hyprctl layers`: "... xywh: X Y W H, a: 1, namespace: graphite-bar, pid: N"
@@ -24,7 +25,7 @@ fails=0
 pkill -x hypridle 2>/dev/null   # no idle lock during the test (hyprlock crashes under TCG, see roadmap notes)
 # hypridle can start after this line under TCG (exec-once is slow): keep it away for the whole run
 ( for _ in $(seq 720); do pkill -x hypridle 2>/dev/null; sleep 10; done ) >/dev/null 2>&1 &
-wbtree() { for p in $(pgrep -x waybar); do echo -n "[$p ppid=$(ps -o ppid= -p $p|tr -d ' ') parent=$(ps -o comm= -p $(ps -o ppid= -p $p) 2>/dev/null) cg=$(cut -d: -f3 /proc/$p/cgroup|sed 's|.*/||') start=$(ps -o lstart= -p $p|awk '{print $4}')] "; done; }
+wbtree() { local p pp; for p in $(pgrep -x waybar); do pp=$(ps -o ppid= -p "$p"|tr -d ' '); echo -n "[$p ppid=$pp parent=$(ps -o comm= -p "$pp" 2>/dev/null) cg=$(cut -d: -f3 "/proc/$p/cgroup"|sed 's|.*/||') start=$(ps -o lstart= -p "$p"|awk '{print $4}')] "; done; }
 check() { if eval "$2" >/dev/null 2>&1; then echo "SMOKE: ok   $1"; else echo "SMOKE: FAIL $1"; fails=$((fails+1)); fi; }
 # GRAPHITE_SMOKE_GROUPS: comma-separated groups, or unset/all for the full
 # desktop/release run (every section, identical to previous behaviour).
@@ -264,7 +265,9 @@ check "control center mutes and unmutes" 'timeout 20 graphite-control volume mut
 # session, not this serial login): run them in the compositor session like the panel does
 dexec() { timeout 15 graphite-hypr-dispatch exec "graphite-control $*" >/dev/null 2>&1; }
 waitst() { for _ in $(seq 20); do [ "$(cst "$1")" = "$2" ] && return 0; sleep 3; done; return 1; }
-w0=$(cst wifi); w1=$([ "$w0" = on ] && echo off || echo on)
+w0=$(cst wifi)
+# shellcheck disable=SC2034  # w1 used inside eval check on next line
+w1=$([ "$w0" = on ] && echo off || echo on)
 check "control center toggles the Wi-Fi radio" 'dexec wifi toggle; waitst wifi "$w1" && dexec wifi "$w0" && waitst wifi "$w0"'
 pr0=$(cst profile)
 echo "SMOKE: diag profiles: [$pr0] $(timeout 30 powerprofilesctl list 2>&1 | tr '\n' ' ' | cut -c1-200)"
@@ -286,6 +289,7 @@ check "control center opens (layer graphite-control-center)" 'nmapped graphite-c
 cq close >/dev/null
 for _ in $(seq 10); do ! nmapped graphite-control-center && break; sleep 3; done
 check "control center closes" '! nmapped graphite-control-center'
+# shellcheck disable=SC2034  # th0 used inside eval check below
 th0=$(cst theme)
 # judge the saved theme, not the toggle's stdout: under heavy TCG load the bar restart inside
 # graphite-theme can outlast a timeout, which used to blank the output (h18: a 79 min stall)
@@ -427,8 +431,8 @@ for _ in $(seq 1 30); do timeout 10 hyprctl clients -j | grep -q "\"title\": \"I
 check "installer: window opens" '(for _ in 1 2 3 4 5 6; do timeout 20 hyprctl clients -j | grep -q "\"title\": \"Install Graphite" && exit 0; sleep 5; done; exit 1)'
 # slow-VM flake (summary check saw the window still on Disk): every IPC call is retried until qs ipc
 # succeeds, and each step is confirmed through the window's own state (current/error) before moving on
-gi_ipc() { local i; for i in $(seq 1 10); do timeout 10 qs ipc -c graphite-installer call installer "$@" 2>/dev/null && return 0; sleep 2; done; return 1; }
-gi_step() { local i; for i in $(seq 1 15); do gi_ipc step "$1" >/dev/null; [ "$(gi_ipc current)" = "$2" ] && return 0; sleep 2; done; echo "installer: window never reached step $2 (at $(gi_ipc current))" >&2; return 1; }
+gi_ipc() { for _ in $(seq 1 10); do timeout 10 qs ipc -c graphite-installer call installer "$@" 2>/dev/null && return 0; sleep 2; done; return 1; }
+gi_step() { for _ in $(seq 1 15); do gi_ipc step "$1" >/dev/null; [ "$(gi_ipc current)" = "$2" ] && return 0; sleep 2; done; echo "installer: window never reached step $2 (at $(gi_ipc current))" >&2; return 1; }
 gi_ipc testMode >/dev/null; gi_ipc testMode >/dev/null   # no getter: two acknowledged calls (idempotent)
 gi_step 1 Disk; sleep 2
 echo "SMOKE: SHOT installer-disk"; sleep 3
