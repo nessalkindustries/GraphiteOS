@@ -46,9 +46,10 @@ ShellRoot {
         onStarted: { write(root.answers()); stdinEnabled = false; }
         stdout: StdioCollector { onStreamFinished: {
             const t = this.text.trim();
-            if (t === "ok") { root.err = ""; if (!root.dryRun) { startP.running = true; root.step = 6; } else root.err = "Answers OK (test mode: not installing)."; }
+            if (t === "ok") { root.err = ""; if (!root.dryRun) { startP.running = true; root.step = 6; } else { clearP.running = true; root.err = "Answers OK (test mode: not installing)."; } }
             else root.err = t.replace(/error: /g, ""); } } }
     Process { id: startP; command: ["graphite-installer", "start"]; onExited: poll.running = true }
+    Process { id: clearP; command: ["graphite-installer", "clear-secrets"] }
     Process { id: statP; command: ["graphite-installer", "status"]
         stdout: StdioCollector { onStreamFinished: { const o = root.kv(this.text);
             root.istate = o.state || "idle"; root.progress = o.step || ""; root.last = o.last || "";

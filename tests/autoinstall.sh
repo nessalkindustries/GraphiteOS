@@ -26,12 +26,15 @@ hc() { echo "HARNESS-CHECK: $*"; }
 # live ISO networking is NetworkManager (iwd backend), so nmcli and the bar work
 if nmcli -t -f STATE general 2>/dev/null | grep -q connected; then hc "PASS live NetworkManager/nmcli"; else hc "FAIL live NetworkManager/nmcli"; fi
 # 1. offline preflight: clear message, disk untouched
-out=$(GRAPHITE_NET_CHECK_HOST=offline.invalid graphite-iso-install --network-install --disk /dev/vda --user tester --password x --luks-pass 12345678 --yes 2>&1) && rc=0 || rc=$?
+PW_TMP=$(umask 077; mktemp); LUKS_TMP=$(umask 077; mktemp); trap 'rm -f "$PW_TMP" "$LUKS_TMP"' EXIT
+printf 'x' > "$PW_TMP"; printf '12345678' > "$LUKS_TMP"
+out=$(GRAPHITE_NET_CHECK_HOST=offline.invalid graphite-iso-install --network-install --disk /dev/vda --user tester --password-file "$PW_TMP" --luks-pass-file "$LUKS_TMP" --yes 2>&1) && rc=0 || rc=$?
 if [ "$rc" != 0 ] && echo "$out" | grep -q "No internet: plug in ethernet or connect Wi-Fi (iwctl" && [ -z "$(lsblk -lno NAME /dev/vda | tail -n +2)" ]; then hc "PASS offline preflight message, disk untouched"; else hc "FAIL offline preflight (rc=$rc): $(echo "$out" | tail -2)"; fi
 out=$(GRAPHITE_NET_CHECK_HOST=offline.invalid graphite-installer net || true)
 case $out in *"No internet: plug in ethernet or connect Wi-Fi (iwctl"*) hc "PASS graphite-installer net offline message";; *) hc "FAIL graphite-installer net: $out";; esac
 # 2. a failed run must release the disk (mounts, LUKS mapping) so a retry works without a reboot
-out=$(GRAPHITE_TEST_FAIL_AT=5 timeout 3600 graphite-iso-install --disk /dev/vda --user tester --password x --luks-pass 'graphite-luks' --yes 2>&1) && rc=0 || rc=$?
+printf 'graphite-luks' > "$LUKS_TMP"
+out=$(GRAPHITE_TEST_FAIL_AT=5 timeout 3600 graphite-iso-install --disk /dev/vda --user tester --password-file "$PW_TMP" --luks-pass-file "$LUKS_TMP" --yes 2>&1) && rc=0 || rc=$?
 echo "$out" | tail -n 15
 if [ "$rc" != 0 ] && echo "$out" | grep -q "forced failure at step 5" && ! findmnt -R /mnt >/dev/null && [ ! -e /dev/mapper/cryptroot ]; then hc "PASS forced failure released /mnt + cryptroot"; else hc "FAIL forced failure cleanup (rc=$rc) $(findmnt -R /mnt | tail -1) $(ls /dev/mapper)"; fi
 # 3. GUI retry path: failed state -> reset -> idle, fresh log rotated
@@ -54,8 +57,9 @@ if [ "$METHOD" = image-offline ]; then
   if curl -fsS -o /dev/null --max-time 10 https://archive.archlinux.org/ || curl -fsS -o /dev/null --max-time 5 "$HOST/selftest.sh"; then hc "FAIL live network still up after nmcli networking off"; else hc "PASS live network is off for the install"; fi
 fi
 # the real install = the retry after the forced failure (no reboot in between)
-graphite-iso-install "${MARGS[@]}" --disk /dev/vda --user tester --password 'graphite-test' \
-  --luks-pass 'graphite-luks' --hostname graphite-test --timezone America/Toronto \
+printf 'graphite-test' > "$PW_TMP"; printf 'graphite-luks' > "$LUKS_TMP"
+graphite-iso-install "${MARGS[@]}" --disk /dev/vda --user tester --password-file "$PW_TMP" \
+  --luks-pass-file "$LUKS_TMP" --hostname graphite-test --timezone America/Toronto \
   --profile "${GRAPHITE_TEST_PROFILE:-desktop}" --serial-console --selftest /tmp/selftest.sh --yes
 if [ "$METHOD" = image-offline ]; then nmcli networking on || true; sleep 5; fi
 if [ "$METHOD" != network ]; then

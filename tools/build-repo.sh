@@ -9,11 +9,12 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 REPO_OUT=${REPO_OUT:-$PWD/out/graphite-repo}
+GRAPHITE_IMAGE=${GRAPHITE_IMAGE:-docker.io/archlinux/archlinux@sha256:ef1b2d7b71ac9f1f5fe78b5ae66c3b3fa8f6f2a4486620233b7ed31b1d0c3aaf}
 if [[ ${1:-} == --container ]]; then
   ENG=$(command -v podman || command -v docker) || { echo "need podman or docker" >&2; exit 1; }
   mkdir -p "$REPO_OUT"; SRCCACHE=${GRAPHITE_SRCDEST:-$PWD/out/srcdest}; mkdir -p "$SRCCACHE"
   exec sudo "$ENG" run --rm --pids-limit=-1 --network host -v "$PWD":/src:ro -v "$REPO_OUT":/repo -v "$SRCCACHE":/srcdest -e GRAPHITE_SRCDEST=/srcdest \
-    -e GRAPHITE_SIGN_KEY="${GRAPHITE_SIGN_KEY:-}" -e SOURCE_DATE_EPOCH="${SOURCE_DATE_EPOCH:-}" -e GRAPHITE_PKGREL_BUMP="${GRAPHITE_PKGREL_BUMP:-}" ${GRAPHITE_SIGN_KEY:+-v ${GNUPGHOME:-$HOME/.gnupg}:/root/.gnupg} docker.io/archlinux/archlinux:latest \
+    -e GRAPHITE_SIGN_KEY="${GRAPHITE_SIGN_KEY:-}" -e SOURCE_DATE_EPOCH="${SOURCE_DATE_EPOCH:-}" -e GRAPHITE_PKGREL_BUMP="${GRAPHITE_PKGREL_BUMP:-}" ${GRAPHITE_SIGN_KEY:+-v ${GNUPGHOME:-$HOME/.gnupg}:/root/.gnupg} "$GRAPHITE_IMAGE" \
     bash -c "pacman -Sy --noconfirm --needed base-devel >/dev/null && REPO_OUT=/repo /src/tools/build-repo.sh"
 fi
 command -v makepkg >/dev/null || { echo "makepkg not found (use --container)" >&2; exit 1; }
