@@ -11,6 +11,10 @@ if ((! LIVE)); then
     || ln -sfn /usr/lib/systemd/system/sddm.service /etc/systemd/system/display-manager.service
   enable graphite-firewall.service power-profiles-daemon.service bluetooth.service
   enable graphite-boot-check.service   # verifies the first boot after each graphite update
+  # NVIDIA suspend/resume + Hyprland settings (only on NVIDIA machines) and laptop lid settings
+  if command -v graphite-power >/dev/null 2>&1; then
+    graphite-power setup --no-rebuild || warn "graphite power setup failed (run later: sudo graphite power setup)"
+  fi
   enable fstrim.timer paccache.timer reflector.timer fwupd-refresh.timer
   [[ $PROFILE == full ]] && enable docker.service
   for g in gamemode realtime; do usermod -aG "$g" "$TARGET_USER" 2>/dev/null || true; done   # one call per group: a missing group must not skip the rest

@@ -12,7 +12,8 @@ ShellRoot {
     readonly property var steps: ["Welcome", "Disk", "Account", "Encryption", "Region", "Summary", "Install"]
     property var disks: []
     property string disk: ""
-    property var d: ({ timezone: "UTC", keymap: "us", locale: "en_US.UTF-8", hostname: "graphite", profile: "full", nvidia: "0", method: "image" })
+    property var d: ({ timezone: "UTC", keymap: "us", locale: "en_US.UTF-8", hostname: "graphite", profile: "full", nvidia: "0", method: "image", mode: "whole-disk" })
+    property string dualInfo: ""   // dual-boot check result for the picked disk
     property string err: ""
     property string istate: "idle"
     property string progress: ""
@@ -23,7 +24,7 @@ ShellRoot {
     function kv(t) { const o = {}; for (const l of t.split("\n")) { const i = l.indexOf("="); if (i > 0) o[l.slice(0, i)] = l.slice(i + 1); } return o; }
     function answers() {
         const a = { disk: root.disk, user: userF.text, password: pw1.text, luks: lk1.text, hostname: hostF.text,
-                    timezone: tzF.text, keymap: kmF.text, locale: locF.text, profile: root.d.profile, nvidia: root.d.nvidia, method: root.d.method || "image" };
+                    timezone: tzF.text, keymap: kmF.text, locale: locF.text, profile: root.d.profile, nvidia: root.d.nvidia, method: root.d.method || "image", mode: root.d.mode || "whole-disk" };
         return Object.keys(a).map(k => k + "=" + String(a[k]).replace(/\n/g, "")).join("\n") + "\n";
     }
     function localErr() {
@@ -36,6 +37,20 @@ ShellRoot {
     function next() { root.err = localErr(); if (!root.err && root.step < 5) root.step++; }
     function validate() { saveP.running = false; saveP.stdinEnabled = true; saveP.running = true; }
 
+    function checkDual(): void {
+        root.dualInfo = "";
+        if (root.d.mode !== "dual-boot" || !root.disk) return;
+        dualP.running = false; dualP.command = ["graphite-installer", "dualboot-check", root.disk]; dualP.running = true;
+    }
+    Process { id: dualP; command: ["graphite-installer", "dualboot-check"]
+        stdout: StdioCollector { onStreamFinished: {
+            const lines = this.text.trim().split("\n");
+            const err = lines.filter(l => l.indexOf("error: ") === 0);
+            if (lines.indexOf("ok") >= 0) {
+                const g = k => { const l = lines.filter(x => x.indexOf(k + "=") === 0)[0] || ""; return Number(l.slice(k.length + 1)); };
+                root.dualInfo = "Dual-boot possible: " + (g("free_bytes") / 1073741824).toFixed(1) + " GiB free space, EFI partition " + (lines.filter(x => x.indexOf("esp=") === 0)[0] || "").slice(4);
+            } else root.dualInfo = "Dual-boot not possible: " + (err.length ? err[0].slice(7) : "check failed");
+        } } }
     Process { id: diskP; command: ["graphite-installer", "disks"]; running: true
         stdout: StdioCollector { onStreamFinished: root.disks = this.text.split("\n").filter(x => x.length).map(x => x.split("\t")) } }
     Process { id: defP; command: ["graphite-installer", "defaults"]; running: true
@@ -136,11 +151,17 @@ ShellRoot {
                     Para { text: "The disk you pick will be completely erased. Back up anything you need first." }
                     Item { Layout.fillHeight: true } }
                 ColumnLayout { anchors.fill: parent; visible: root.step === 1; spacing: 10
-                    Para { text: "Pick the disk to install to. Everything on it will be erased." }
+                    RowLayout { spacing: 8
+                        Btn { label: "Erase the whole disk"; on: root.d.mode !== "dual-boot"
+                              onClicked: { root.d = Object.assign({}, root.d, { mode: "whole-disk" }); root.dualInfo = ""; } }
+                        Btn { label: "Install alongside (keep existing systems)"; on: root.d.mode === "dual-boot"
+                              onClicked: { root.d = Object.assign({}, root.d, { mode: "dual-boot" }); root.checkDual(); } } }
+                    Para { text: root.d.mode === "dual-boot" ? "Pick the disk. Existing partitions (for example Windows) are kept; Graphite uses unallocated free space and the existing EFI partition. Shrink a partition first if there is no free space." : "Pick the disk to install to. Everything on it will be erased." }
+                    Para { visible: root.d.mode === "dual-boot" && root.dualInfo.length > 0; text: root.dualInfo }
                     Repeater { model: root.disks
                         Btn { required property var modelData; Layout.fillWidth: true
                               label: modelData[0] + "   " + modelData[1] + "   " + modelData[2]; on: root.disk === modelData[0]
-                              onClicked: root.disk = modelData[0] } }
+                              onClicked: { root.disk = modelData[0]; root.checkDual(); } } }
                     Para { visible: root.disks.length === 0; text: "No installable disks found." }
                     Item { Layout.fillHeight: true } }
                 ColumnLayout { anchors.fill: parent; visible: root.step === 2; spacing: 10
@@ -171,9 +192,9 @@ ShellRoot {
                         Btn { label: "Download (slow, needs internet)"; on: root.d.method === "network"; onClicked: root.d = Object.assign({}, root.d, { method: "network" }) } }
                     Item { Layout.fillHeight: true } }
                 ColumnLayout { anchors.fill: parent; visible: root.step === 5; spacing: 8
-                    Para { text: "Review, then install. " + root.disk + " will be ERASED." }
+                    Para { text: root.d.mode === "dual-boot" ? "Review, then install. Existing partitions on " + root.disk + " are kept; Graphite goes into the free space." : "Review, then install. " + root.disk + " will be ERASED." }
                     Repeater { model: [["Disk", root.disk], ["User", userF.text], ["Computer name", hostF.text], ["Timezone", tzF.text],
-                                       ["Keymap", kmF.text], ["Locale", locF.text], ["Packages", root.d.profile], ["NVIDIA", root.d.nvidia === "1" ? "yes" : "no"], ["Install from", root.d.method === "network" ? "download" : "this USB"], ["Encryption", "LUKS2"]]
+                                       ["Keymap", kmF.text], ["Locale", locF.text], ["Packages", root.d.profile], ["NVIDIA", root.d.nvidia === "1" ? "yes" : "no"], ["Install from", root.d.method === "network" ? "download" : "this USB"], ["Mode", root.d.mode === "dual-boot" ? "alongside existing systems" : "erase the whole disk"], ["Encryption", "LUKS2"]]
                         RowLayout { required property var modelData; spacing: 12
                             Text { text: modelData[0]; color: Colors.muted; font.pixelSize: 14; Layout.preferredWidth: 140 }
                             Text { text: modelData[1]; color: Colors.foreground; font.pixelSize: 14 } } }
@@ -197,7 +218,7 @@ ShellRoot {
                 Item { Layout.fillWidth: true }
                 Btn { visible: root.step > 0; label: "Back"; onClicked: { root.err = ""; root.step--; } }
                 Btn { visible: root.step < 5; primary: true; label: root.step === 0 ? "Start" : "Next"; onClicked: root.next() }
-                Btn { visible: root.step === 5; danger: true; label: "Erase disk and install"; onClicked: root.validate() } }
+                Btn { visible: root.step === 5; danger: true; label: root.d.mode === "dual-boot" ? "Install alongside" : "Erase disk and install"; onClicked: root.validate() } }
         }
     }
 }

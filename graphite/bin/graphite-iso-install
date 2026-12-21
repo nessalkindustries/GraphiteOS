@@ -11,6 +11,11 @@
 #          [--nvidia] [--docker-group] [--serial-console] [--selftest FILE] [--yes]
 #          [--password-file F] [--luks-pass-file F]   (first line of F; keeps secrets out of ps)
 #          [--network-install]   download + pacstrap instead of copying the ISO's install image
+# Dual-boot / free-space install (docs/dual-boot.md): --mode dual-boot (or --install-mode free-space)
+# keeps every existing partition, reuses the existing EFI System Partition (never formatted) and
+# creates only the new LUKS/Btrfs root partition inside verified unallocated space. The default
+# --mode whole-disk is unchanged (the whole disk is erased).
+#   --probe-dual-boot   only check whether DISK can take a dual-boot install (read-only), then exit
 # Default method (docs/fast-install.md): copy the prebuilt, sha256-verified image in
 # /opt/graphite-image onto the disk, no downloads; falls back to the network install when the
 # image is missing or does not verify.
@@ -18,6 +23,7 @@ set -Eeuo pipefail
 DISK=""; USERNAME=""; PASSWORD=""; LUKS_PASS=""; HOSTNAME_="graphite"
 TZ_="UTC"; LOCALE="en_US.UTF-8"; KEYMAP="us"; PROFILE="full"; NVIDIA=0; DOCKER_GROUP=0
 SERIAL=0; SELFTEST=""; YES=0; NETWORK_INSTALL=0; DISK_MODIFIED=0
+MODE=whole-disk; PROBE_DUAL=0; DUAL_CREATED=""; DUAL=0
 IMAGE_DIR=${GRAPHITE_IMAGE_DIR:-/opt/graphite-image}
 IMAGE_SFS=$IMAGE_DIR/graphite-root.sfs
 GRAPHITE_SRC=${GRAPHITE_SRC:-/opt/graphite}
@@ -85,10 +91,18 @@ while (($#)); do
     --selftest) SELFTEST=$2; shift 2 ;;
     --yes) YES=1; shift ;;
     --network-install) NETWORK_INSTALL=1; shift ;;
+    --mode|--install-mode) [[ $# -ge 2 ]] || die "$1 needs a value (whole-disk or dual-boot)"; MODE=$2; shift 2 ;;
+    --mode=*|--install-mode=*) MODE=${1#*=}; shift ;;
+    --probe-dual-boot) PROBE_DUAL=1; shift ;;
     -h|--help) sed -n '2,18p' "$0"; exit 0 ;;
     *) die "unknown option $1" ;;
   esac
 done
+case $MODE in
+  whole-disk|erase|wipe) MODE=whole-disk ;;
+  dual-boot|dualboot|free-space|alongside) MODE=dual-boot; DUAL=1 ;;
+  *) die "unknown install mode '$MODE' (--mode whole-disk or --mode dual-boot)" ;;
+esac
 [[ $EUID -eq 0 ]] || exec sudo "$0" "${ORIG_ARGS[@]}"
 # Install log: everything this run prints (never the passwords: they are read silently and never
 # echoed) also goes to a root-only file, copied to the installed system at the end
@@ -97,6 +111,10 @@ INSTALL_LOG=${GRAPHITE_INSTALL_LOG:-/tmp/graphite-install.log}
 ( umask 077; : > "$INSTALL_LOG" ) && exec > >(tee -a "$INSTALL_LOG") 2>&1
 [[ -d /sys/firmware/efi ]] || die "UEFI boot required (boot the ISO in UEFI mode)"
 [[ $PROFILE == full || $PROFILE == desktop ]] || die "--profile must be full or desktop"
+((PROBE_DUAL)) && { DUAL=1; MODE=dual-boot; }
+# helper next to this script (live ISO / installed package), else on PATH
+DUALBOOT_HELPER="$(dirname "$(readlink -f "$0")")/graphite-dualboot"
+[[ -x $DUALBOOT_HELPER ]] || DUALBOOT_HELPER=$(command -v graphite-dualboot || true)
 # decided before anything touches the disk: an unsigned repo needs the explicit developer exception
 GRAPHITE_SIGLEVEL=$(repo_siglevel "$REPO_SRC") || exit 1
 
@@ -129,6 +147,7 @@ if [[ -z $DISK ]]; then
   lsblk -dpno NAME,SIZE,MODEL,TRAN | grep -v -e loop -e sr -e zram
   DISK=$(ask "Target disk, e.g. /dev/nvme0n1 (ERASED)")
 fi
+if ((PROBE_DUAL)); then USERNAME=probe; PASSWORD=probe; LUKS_PASS=probeprobe; fi   # read-only check: no account is created
 [[ -n $USERNAME ]] || USERNAME=$(ask "Username")
 [[ -n $PASSWORD ]] || PASSWORD=$(ask_secret "Password for $USERNAME")
 [[ -n $LUKS_PASS ]] || LUKS_PASS=$(ask_secret "Disk encryption passphrase (needed at every boot; write it down)")
@@ -220,11 +239,46 @@ check_disk_size() {
 }
 bm=$(boot_media_disk)
 [[ -n $bm && $(readlink -f "$DISK") == "$(readlink -f "$bm")" ]] && die "$DISK is the drive this live system booted from; pick another disk"
+# Dual-boot: the read-only eligibility check (GPT, usable ESP with room for /boot, enough
+# contiguous unallocated space) replaces the whole-disk size check. Nothing is written here.
+dualboot_check() {
+  local out rc detail
+  [[ -n $DUALBOOT_HELPER && -x $DUALBOOT_HELPER ]] || die "graphite-dualboot helper not found"
+  out=$("$DUALBOOT_HELPER" check "$DISK" --need "$(required_disk_bytes)"); rc=$?
+  DUAL_REPORT=$out
+  detail=$(sed -n 's/^detail=//p' <<<"$out" | head -1)
+  if ((rc != 0)); then
+    ((PROBE_DUAL)) && printf '%s\n' "$out"
+    die "dual-boot install on $DISK is not possible: ${detail:-check failed}; nothing was changed"
+  fi
+  DUAL_ESP=$(sed -n 's/^esp=//p' <<<"$out" | head -1)
+  DUAL_START=$(sed -n 's/^free_start=//p' <<<"$out" | head -1)
+  DUAL_SECTORS=$(sed -n 's/^free_sectors=//p' <<<"$out" | head -1)
+  [[ -n $DUAL_ESP && $DUAL_START =~ ^[0-9]+$ && $DUAL_SECTORS =~ ^[0-9]+$ ]] || die "dual-boot check returned an incomplete plan; nothing was changed"
+}
+if ((PROBE_DUAL)); then
+  dualboot_check
+  printf '%s\n' "$DUAL_REPORT"
+  echo "dual-boot install on $DISK: possible (existing partitions stay; new root partition at sector $DUAL_START, reusing ESP $DUAL_ESP)"
+  exit 0
+fi
+if ((DUAL)); then
+  dualboot_check
+else
 check_disk_size "$DISK"
+fi
 disk_summary "$DISK"
+if ((DUAL)); then
+  log "dual-boot: existing partitions on $DISK are kept; Graphite gets a new encrypted partition in the unallocated space and reuses the EFI System Partition $DUAL_ESP (not formatted)"
+  grep -E '^(partition|free_gap|esp_free_bytes)=' <<<"$DUAL_REPORT" | sed 's/^/    /'
+fi
 if ((! YES)); then
   # name the disk, not just "yes": a typo'd or misremembered target can't be confirmed by habit
-  read -r -p "ALL DATA ON $DISK WILL BE ERASED. Type the disk name ($DISK) to continue: " c
+  if ((DUAL)); then
+    read -r -p "Existing partitions on $DISK are KEPT; Graphite will be installed in the free space. Type the disk name ($DISK) to continue: " c
+  else
+    read -r -p "ALL DATA ON $DISK WILL BE ERASED. Type the disk name ($DISK) to continue: " c
+  fi
   [[ $c == "$DISK" ]] || die "aborted: you typed '$c', not $DISK; nothing was changed"
 fi
 
@@ -309,12 +363,45 @@ on_exit() {
       echo "graphite-iso-install: nothing was installed and $DISK was not modified. Fix the error above, then 'Try again' (or run graphite-installer reset && graphite-installer start)" >&2
     fi
     release_disk
+    # dual-boot: remove only the partition this run created, so the disk is as it was before
+    # (existing partitions are never touched). Only if it still carries our GraphiteRoot label.
+    if ((DUAL)) && [[ -n $DUAL_CREATED ]]; then
+      pn=${DUAL_CREATED##*[!0-9]}   # partition number = trailing digits (/dev/sda3, /dev/nvme0n1p3)
+      if [[ $pn =~ ^[0-9]+$ ]] && sfdisk -J "$DISK" 2>/dev/null | python3 -c '
+import json, sys
+t = json.load(sys.stdin)["partitiontable"]
+ours = [p for p in t.get("partitions", []) if p.get("name") == "GraphiteRoot"]
+n = int(sys.argv[1])
+ok = len(ours) == 1 and ours[0].get("node", "").endswith(str(n))
+sys.exit(0 if ok else 1)' "$pn"; then
+        if [[ $pn =~ ^[0-9]+$ ]] && sfdisk --delete "$DISK" "$pn" >/dev/null 2>&1; then
+          echo "graphite-iso-install: dual-boot: removed the unfinished Graphite partition $DUAL_CREATED; existing partitions were not changed" >&2
+        else
+          echo "graphite-iso-install: dual-boot: could not remove the unfinished Graphite partition $DUAL_CREATED (existing partitions were not changed)" >&2
+        fi
+      fi
+    fi
   fi
 }
 
+if ((DUAL)); then
+  step "Adding a Graphite partition in the free space of $DISK (existing partitions kept)"
+else
 step "Partitioning $DISK"
+fi
 release_disk
 trap on_exit EXIT
+if ((DUAL)); then
+  # Re-check right before writing: the layout must still be eligible, then add ONE partition in
+  # the planned unallocated range. graphite-dualboot create refuses if the range overlaps any
+  # existing partition, and verifies afterwards that every existing partition is unchanged.
+  # No wipefs, no sgdisk -Z, no mkfs on the ESP.
+  dualboot_check
+  ESP=$DUAL_ESP
+  ROOT=$("$DUALBOOT_HELPER" create "$DISK" "$DUAL_START" "$DUAL_SECTORS") || die "could not create the Graphite partition in the free space of $DISK"
+  DUAL_CREATED=$ROOT; DISK_MODIFIED=1
+  log "dual-boot: created $ROOT in unallocated space; existing partitions unchanged"
+else
 DISK_MODIFIED=1
 # wipe old signatures on every partition first (stale LUKS/btrfs/swap headers would
 # otherwise be re-detected by udev/blkid on the new layout), then the disk itself
@@ -325,6 +412,7 @@ sgdisk -n1:0:+1G -t1:ef00 -c1:EFI -n2:0:0 -t2:8309 -c2:GraphiteRoot "$DISK" >/de
 partprobe "$DISK"; udevadm settle
 part() { lsblk -lnpo NAME,PARTN "$DISK" | awk -v n="$1" '$2==n{print $1}'; }
 ESP=$(part 1); ROOT=$(part 2)
+fi
 [[ -b $ESP && -b $ROOT ]] || die "partitions not found"
 
 step "LUKS2 on $ROOT"
@@ -333,7 +421,11 @@ printf '%s' "$LUKS_PASS" | cryptsetup open --key-file - "$ROOT" cryptroot
 LUKS_UUID=$(blkid -s UUID -o value "$ROOT")
 
 step "Btrfs + subvolumes"
-mkfs.fat -F32 -n EFI "$ESP" >/dev/null
+if ((DUAL)); then
+  log "dual-boot: reusing the existing EFI System Partition $ESP (not formatted)"
+else
+  mkfs.fat -F32 -n EFI "$ESP" >/dev/null
+fi
 mkfs.btrfs -f -L graphite /dev/mapper/cryptroot >/dev/null
 mount /dev/mapper/cryptroot "$MNT"
 for sv in @ @home @log @pkg @snapshots; do btrfs subvolume create "$MNT/$sv" >/dev/null; done
@@ -440,7 +532,7 @@ grep -q '^ParallelDownloads' "$CONF" || sed -i '/^\[options\]/a ParallelDownload
 # pacstrap only needs the official repos; a signed [graphite] db would fail here
 # because its key is not in the live keyring (it is trusted in the target below)
 PSCONF=$(mktemp); sed '/^\[graphite\]/,$d' "$CONF" > "$PSCONF"
-BASE_PKGS=(base linux linux-lts linux-firmware amd-ucode intel-ucode btrfs-progs cryptsetup grub efibootmgr sudo networkmanager nano vim man-db)
+BASE_PKGS=(base linux linux-lts linux-firmware amd-ucode intel-ucode btrfs-progs cryptsetup grub efibootmgr sudo networkmanager nano vim man-db os-prober ntfs-3g)
 if [[ -f $GRAPHITE_SRC/packages/base.txt ]]; then mapfile -t BASE_PKGS < <(sed -e 's/#.*//' -e '/^[[:space:]]*$/d' "$GRAPHITE_SRC/packages/base.txt"); fi
 if [[ $METHOD == image ]]; then install_image
 else retry pacstrap -C "$PSCONF" -K "$MNT" "${BASE_PKGS[@]}"; fi
@@ -497,7 +589,12 @@ verify_install() {
   local m=$1 user=$2 siglevel=$3 bad=() u
   local cfg=$m/boot/grub/grub.cfg
   [[ -s $cfg ]] && grep -q '^menuentry ' "$cfg" && grep -qE '^[[:space:]]+linux[[:space:]]+/vmlinuz-' "$cfg" || bad+=("GRUB menu has no boot entry ($cfg)")
-  [[ -s $m/boot/EFI/BOOT/BOOTX64.EFI ]] || bad+=("no removable UEFI loader (/boot/EFI/BOOT/BOOTX64.EFI)")
+  if ((DUAL)); then
+    [[ -s $m/boot/EFI/Graphite/grubx64.efi ]] || bad+=("no Graphite UEFI loader (/boot/EFI/Graphite/grubx64.efi) on the shared EFI System Partition")
+    grep -q '^GRUB_DISABLE_OS_PROBER=false' "$m/etc/default/grub" || bad+=("GRUB os-prober is not enabled (/etc/default/grub)")
+  else
+    [[ -s $m/boot/EFI/BOOT/BOOTX64.EFI ]] || bad+=("no removable UEFI loader (/boot/EFI/BOOT/BOOTX64.EFI)")
+  fi
   ls "$m"/boot/vmlinuz-* >/dev/null 2>&1 && ls "$m"/boot/initramfs-*.img >/dev/null 2>&1 || bad+=("no kernel or initramfs in /boot")
   awk '!/^[[:space:]]*#/ && $2=="/"' "$m/etc/fstab" 2>/dev/null | grep -q . || bad+=("fstab has no / entry")
   awk '!/^[[:space:]]*#/ && $2=="/boot"' "$m/etc/fstab" 2>/dev/null | grep -q . || bad+=("fstab has no /boot entry")
@@ -664,10 +761,21 @@ if [[ -n $hv ]] && (( $(achroot "$MNT" vercmp "$hv" 0.57) >= 0 )); then
   grep -q '^-- Graphite Hyprland config' "$MNT/home/$USERNAME/.config/hypr/hyprland.lua" 2>/dev/null || die "hyprland $hv installed but ~/.config/hypr/hyprland.lua is not Graphite's; install aborted"
 fi
 
-step "Bootloader (GRUB, UEFI, removable path + NVRAM entry)"
+if ((DUAL)); then step "Bootloader (GRUB, UEFI, Graphite entry beside the existing boot loaders)"; else step "Bootloader (GRUB, UEFI, removable path + NVRAM entry)"; fi
 achroot "$MNT" grub-install --target=x86_64-efi --efi-directory=/boot --bootloader-id=Graphite >/dev/null 2>&1 \
   || echo "note: NVRAM entry not written (fine in VMs); removable path is used"
-achroot "$MNT" grub-install --target=x86_64-efi --efi-directory=/boot --removable >/dev/null
+if ((DUAL)); then
+  # shared ESP: EFI/BOOT/BOOTX64.EFI is the firmware fallback path and may belong to Windows or
+  # another OS. Never overwrite it; write it only when it does not exist yet.
+  if [[ -e $MNT/boot/EFI/BOOT/BOOTX64.EFI ]]; then
+    log "dual-boot: keeping the existing fallback loader EFI/BOOT/BOOTX64.EFI (not overwritten); Graphite is EFI/Graphite/grubx64.efi"
+  else
+    achroot "$MNT" grub-install --target=x86_64-efi --efi-directory=/boot --removable >/dev/null
+  fi
+  [[ -s $MNT/boot/EFI/Graphite/grubx64.efi ]] || die "GRUB was not installed to EFI/Graphite on the shared EFI System Partition"
+else
+  achroot "$MNT" grub-install --target=x86_64-efi --efi-directory=/boot --removable >/dev/null
+fi
 # Plymouth splash (graphite theme, LUKS prompt on the splash). Skipped for serial
 # test installs, where the passphrase is typed on the serial console.
 if ((SERIAL == 0)); then
@@ -680,6 +788,23 @@ step "Initramfs and GRUB menu"
 achroot "$MNT" bash -c 'shopt -s nullglob; pids=(); for p in /etc/mkinitcpio.d/*.preset; do n=${p##*/}; mkinitcpio -p "${n%.preset}" >/dev/null & pids+=($!); done
   ((${#pids[@]})) || exec mkinitcpio -P >/dev/null
   rc=0; for x in "${pids[@]}"; do wait "$x" || rc=1; done; exit $rc' || die "mkinitcpio failed"
+if ((DUAL)); then
+  # list the other installed systems (Windows Boot Manager, other Linux) in the GRUB menu
+  if ! achroot "$MNT" pacman -Qq os-prober >/dev/null 2>&1; then
+    if ((ONLINE)); then
+      log "dual-boot: installing os-prober (and ntfs-3g so Windows partitions can be read)"
+      achroot "$MNT" pacman -S --needed --noconfirm os-prober ntfs-3g || log "WARNING: could not install os-prober; other systems will not be listed in the GRUB menu"
+    else
+      log "WARNING: dual-boot: os-prober is not installed and there is no internet to download it; other systems will not be listed in the GRUB menu until: sudo pacman -S os-prober ntfs-3g && sudo grub-mkconfig -o /boot/grub/grub.cfg"
+    fi
+  fi
+  if grep -q '^#\?GRUB_DISABLE_OS_PROBER=' "$MNT/etc/default/grub"; then
+    sed -i 's/^#\?GRUB_DISABLE_OS_PROBER=.*/GRUB_DISABLE_OS_PROBER=false/' "$MNT/etc/default/grub"
+  else
+    printf '\n# dual-boot: detect other installed systems (Windows, other Linux) for the GRUB menu\nGRUB_DISABLE_OS_PROBER=false\n' >> "$MNT/etc/default/grub"
+  fi
+  install -Dm644 /dev/stdin "$MNT/etc/graphite/install-mode" <<<"dual-boot"
+fi
 achroot "$MNT" grub-mkconfig -o /boot/grub/grub.cfg >/dev/null
 
 if [[ -n $SELFTEST ]]; then

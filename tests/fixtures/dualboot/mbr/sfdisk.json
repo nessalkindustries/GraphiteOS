@@ -1,0 +1,1 @@
+{"partitiontable": {"label": "dos", "id": "X", "device": "/dev/fx", "unit": "sectors", "firstlba": 2048, "lastlba": 134217694, "sectorsize": 512, "partitions": [{"node": "/dev/fx1", "start": 2048, "size": 41943040, "type": "7", "uuid": "a"}]}}

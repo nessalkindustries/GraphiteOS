@@ -18,6 +18,10 @@
 #   disk user password luks hostname timezone keymap locale profile nvidia method
 #   method=image (default when the ISO has the install image: copy it, no internet needed)
 #   method=network (download + pacstrap; also used automatically when there is no image)
+#   mode=whole-disk (default: the disk is erased) or mode=dual-boot (keep existing partitions,
+#   install into unallocated free space, reuse the existing EFI System Partition)
+#   graphite-installer dualboot-check DISK   read-only: can DISK take a dual-boot install? prints
+#                                            ok + the plan, or error: <reason>
 set -euo pipefail
 D=${GRAPHITE_INSTALLER_DIR:-/tmp/graphite-installer}
 A=$D/answers; LOG=$D/install.log; RC=$D/exit; PIDF=$D/pid
@@ -68,6 +72,13 @@ busy() {
 }
 rotate() { [[ -f $LOG ]] && mv -f "$LOG" "$LOG.1"; rm -f "$RC" "$PIDF"; true; }
 
+dualboot_helper() { local h; h="$(dirname "$(readlink -f "$0")")/graphite-dualboot"; [[ -x $h ]] || h=$(command -v graphite-dualboot || true); printf '%s' "$h"; }
+dualboot_report() {   # dualboot_report DISK METHOD
+  local h; h=$(dualboot_helper)
+  [[ -n $h ]] || { echo "detail=graphite-dualboot helper not found"; return 2; }
+  "$h" check "$1" --need "$(required_disk_bytes "$2")"
+}
+
 check() {
   [[ -f $A ]] || { echo "error: no answers file"; return 1; }
   local disk user host tz km loc prof meth dtype med avail req req_g avail_g e=()
@@ -96,6 +107,16 @@ check() {
   [[ -z $loc || $loc =~ ^[a-zA-Z_]+\.UTF-8$ ]] || e+=("locale: like en_US.UTF-8")
   [[ -z $prof || $prof == full || $prof == desktop ]] || e+=("profile: full or desktop")
   [[ -z $meth || $meth == image || $meth == network ]] || e+=("method: image or network")
+  local mode; mode=$(get mode)
+  [[ -z $mode || $mode == whole-disk || $mode == dual-boot ]] || e+=("mode: whole-disk or dual-boot")
+  if [[ $mode == dual-boot && -b $disk && $dtype == disk ]]; then
+    local rep_ rc_ detail
+    rep_=$(dualboot_report "$disk" "${meth:-image}"); rc_=$?
+    if ((rc_ != 0)); then
+      detail=$(sed -n 's/^detail=//p' <<<"$rep_" | head -1)
+      e+=("dual-boot: ${detail:-not possible on $disk}")
+    fi
+  fi
   # internet is optional for an image install (graphite-iso-install verifies the image itself)
   if [[ $meth == network ]] || ! has_image; then net >/dev/null || e+=("$NO_NET"); fi
   if (( ${#e[@]} )); then printf 'error: %s\n' "${e[@]}"; return 1; fi
@@ -110,6 +131,11 @@ case ${1:-} in
   disks)
     m=$(medium)
     lsblk -dpno NAME,SIZE,TYPE,RO,MODEL -e 7,11 2>/dev/null | awk -v m="/dev/$m" -v OFS='\t' '$3 == "disk" && $4 == 0 && $1 != m { model = ""; for (i = 5; i <= NF; i++) model = model (i > 5 ? " " : "") $i; print $1, $2, (model ? model : "disk") }' ;;
+  dualboot-check)
+    [[ -n ${2:-} && -b $2 ]] || { echo "error: dualboot-check needs a disk, e.g. /dev/nvme0n1"; exit 1; }
+    m=$(medium)
+    [[ -n $m && $(basename "$2") == "$m" ]] && { echo "error: that is the install medium"; exit 1; }
+    if rep=$(dualboot_report "$2" image); then echo "$rep"; echo ok; else echo "$rep"; echo "error: $(sed -n 's/^detail=//p' <<<"$rep" | head -1)"; exit 3; fi ;;
   defaults)
     tz=$(timedatectl show -p Timezone --value 2>/dev/null || true); echo "timezone=${tz:-UTC}"
     km=$(localectl status 2>/dev/null | sed -n 's/.*VC Keymap: *//p' | grep -v n/a || true); echo "keymap=${km:-us}"
@@ -120,7 +146,7 @@ case ${1:-} in
     [[ $nv == modern ]] && echo "nvidia=1" || echo "nvidia=0" ;;
   answers)
     umask 077; mkdir -p "$D"
-    grep -E '^(disk|user|password|luks|hostname|timezone|keymap|locale|profile|nvidia|method)=' > "$A" || true
+    grep -E '^(disk|user|password|luks|hostname|timezone|keymap|locale|profile|nvidia|method|mode)=' > "$A" || true
     chmod 600 "$A"
     if ! check; then clear_secrets; exit 1; fi ;;
   check) check ;;
@@ -136,6 +162,7 @@ case ${1:-} in
           --hostname "$(get hostname)" --timezone "$(get timezone)" --keymap "$(get keymap)" --locale "$(get locale)" --profile "$(get profile)")
     [[ $(get nvidia) == 1 ]] && args+=(--nvidia)
     [[ $(get method) == network ]] && args+=(--network-install)
+    [[ $(get mode) == dual-boot ]] && args+=(--mode dual-boot)
     # drop empty optional values so graphite-iso-install keeps its defaults
     clean=(); i=0; while ((i < ${#args[@]})); do
       if [[ ${args[i]} == --* && $((i + 1)) -lt ${#args[@]} && ${args[i+1]} != --* ]]; then

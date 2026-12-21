@@ -30,6 +30,7 @@ Usage: graphite <command> [args]
   firstboot [open|reset|...]  guided first-boot setup (theme, wallpaper, privacy, profiles, optional linux-zen, Secure Boot)
   installer [open|status|...] graphical installer (live ISO; graphite-iso-install is the unattended path)
   gpu status|plan|setup       detect Intel/AMD/NVIDIA GPUs and install the matching driver stack
+  power [status|profile [P]|setup]  power profile (performance/balanced/power-saver), battery, NVIDIA sleep + laptop lid setup
   audio status|default|lowlatency [Q]  PipeWire latency presets (rtkit realtime)
   perf status|kernel zen|tune gaming   opt-in linux-zen kernel and gaming sysctl/power preset
   profile status|gaming|creator|...    install a workload profile (Steam/gamescope, OBS/VA-API/NVENC)
@@ -622,6 +623,7 @@ case $cmd in
   settings) graphite-settings "$@" ;;
   firstboot|welcome) graphite-firstboot "$@" ;;
   gpu) graphite-gpu "$@" ;;
+  power) if [[ -x $GRAPHITE_PATH/bin/graphite-power ]]; then "$GRAPHITE_PATH/bin/graphite-power" "$@"; elif [[ -x $(dirname "$(readlink -f "$0")")/graphite-power ]]; then "$(dirname "$(readlink -f "$0")")/graphite-power" "$@"; else graphite-power "$@"; fi ;;
   audio) graphite-audio "$@" ;;
   perf) graphite-perf "$@" ;;
   profile) graphite-profile "$@" ;;

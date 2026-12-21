@@ -36,6 +36,9 @@ hl.env("QT_QPA_PLATFORM", "wayland;xcb")
 hl.env("QT_QPA_PLATFORMTHEME", "qt6ct")
 hl.env("QT_WAYLAND_DISABLE_WINDOWDECORATION", "1")
 
+-- NVIDIA only: written by `sudo graphite power setup`; empty on other machines
+optional("/etc/graphite/hypr-nvidia")
+
 hl.config({
     general = {
         gaps_in = 5, gaps_out = 12, border_size = 2,
