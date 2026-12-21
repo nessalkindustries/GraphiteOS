@@ -12,6 +12,10 @@ want=$(sed -e 's/#.*//' -e '/^[[:space:]]*$/d' graphite/packages/base.txt | tr '
 have=$(sed -n 's/^BASE_PKGS=(\(.*\))$/\1/p' "$I" | head -1)
 [[ "${want% }" == "$have" ]] && ok "base.txt matches the installer's fallback list" || bad "base list differs: '$want' vs '$have'"
 grep -q 'graphite/packages/base.txt' tools/build-image.sh && ok "image build uses base.txt" || bad "build-image.sh does not read base.txt"
+# base.txt is read line by line (mapfile) and each line goes to pacstrap as one argument, so every
+# non-comment line must hold exactly one package name (no spaces/tabs). Comments and blank lines are fine.
+multi=$(awk '{ sub(/#.*/, ""); if ($0 ~ /[^[:space:]][[:space:]]+[^[:space:]]/) printf "line %d: %s; ", NR, $0 }' graphite/packages/base.txt)
+[[ -z $multi ]] && ok "base.txt: one package per line (no multi-package lines)" || bad "base.txt has lines with more than one package: $multi"
 grep -q 'graphite-agent-model graphite-agent-voice-model graphite-gaming' tools/build-image.sh && ok "agent models pre-installed in the image" || bad "models not in the image"
 grep -q 'already in the install image' graphite/bin/graphite-iso-install && ok "installer skips the ISO-repo model install when the image has them" || bad "installer re-installs the models"
 grep -q 'pacman -r "$ROOT" -Qkq' tools/build-image.sh && ok "image build fails if pacman -Qk finds missing files" || bad "no pacman -Qk gate in the image build"
