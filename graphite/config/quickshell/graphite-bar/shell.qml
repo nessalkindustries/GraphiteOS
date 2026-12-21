@@ -89,8 +89,10 @@ ShellRoot {
                 RowLayout {
                     anchors.left: parent.left; anchors.leftMargin: 12; anchors.verticalCenter: parent.verticalCenter
                     spacing: 8
-                    Image {  // crystal G (graphite-config ships it in hicolor)
-                        source: "file:///usr/share/icons/hicolor/scalable/apps/graphiteos.svg"
+                    Image {  // GraphiteOS logo (graphite-config ships it in hicolor)
+                        // Design 3 mark: white/silver variant on dark themes, dark variant on light themes
+                        source: Colors.background.hslLightness > 0.5 ? "file:///usr/share/icons/hicolor/scalable/apps/graphiteos-light.svg"
+                                                                     : "file:///usr/share/icons/hicolor/scalable/apps/graphiteos.svg"
                         sourceSize.width: 18; sourceSize.height: 18; Layout.preferredWidth: 18; Layout.preferredHeight: 18
                         MouseArea { anchors.fill: parent; cursorShape: Qt.PointingHandCursor; onClicked: launcher.toggle() }
                     }

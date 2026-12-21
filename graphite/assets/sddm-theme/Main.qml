@@ -131,7 +131,7 @@ Rectangle {
             MouseArea { anchors.fill: parent; onClicked: sddm.powerOff() }
         }
     }
-    // Graphite lockup (crystal G + Chakra Petch wordmark) under the screen, small
+    // Graphite lockup (Design 3 mark + Chakra Petch wordmark) under the screen, small
     Image {
         anchors.horizontalCenter: parent.horizontalCenter; anchors.bottom: parent.bottom; anchors.bottomMargin: 36
         source: "file:///usr/share/graphite/branding/graphiteos-lockup.png"; sourceSize.height: 40; fillMode: Image.PreserveAspectFit; opacity: 0.9

@@ -33,9 +33,11 @@ package() {
   install -Dm644 -t "$pkgdir/etc/skel/.local/share/dbus-1/services" "$src"/dbus-services/*.service
   # assets
   install -Dm644 -t "$pkgdir/usr/share/backgrounds/graphite" "$src"/assets/backgrounds/*
-  # crystal G: os-release LOGO=graphiteos, launcher/bar icon, pixmap
+  # GraphiteOS logo: os-release LOGO=graphiteos, launcher/bar icon, pixmap
   install -Dm644 "$src/assets/branding/graphiteos.svg" "$pkgdir/usr/share/icons/hicolor/scalable/apps/graphiteos.svg"
   install -Dm644 "$src/assets/branding/graphiteos.svg" "$pkgdir/usr/share/pixmaps/graphiteos.svg"
+  # light-theme variant (dark mark) for the bar/agent header on light backgrounds
+  install -Dm644 "$src/assets/branding/graphiteos-light.svg" "$pkgdir/usr/share/icons/hicolor/scalable/apps/graphiteos-light.svg"
   install -Dm644 "$src/assets/branding/graphiteos-256.png" "$pkgdir/usr/share/pixmaps/graphiteos.png"
   for f in 16 24 32 48 64 128 256 512; do
     install -Dm644 "$src/assets/branding/graphiteos-$f.png" "$pkgdir/usr/share/icons/hicolor/${f}x$f/apps/graphiteos.png"

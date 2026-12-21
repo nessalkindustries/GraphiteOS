@@ -13,18 +13,18 @@ S = 4  # supersampling
 def mix(a, b, t): return tuple(int(a[i] + (b[i] - a[i]) * t) for i in range(3))
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-import crystal_g
+import design3_mark
 
 def logo(size):
-    """The Graphite crystal G (tools/crystal_g.py)."""
-    return crystal_g.mark(size)
+    """The GraphiteOS Design 3 eclipse-ribbon mark (tools/design3_mark.py)."""
+    return design3_mark.mark(size)
 
-# watermark: crystal G above the GRAPHITE wordmark (Chakra Petch Bold, graphite/assets/fonts)
+# watermark: Design 3 mark above the GRAPHITE wordmark (Chakra Petch Bold, graphite/assets/fonts)
 wm = Image.new("RGBA", (420, 230), (0, 0, 0, 0))
 wm.paste(logo(140), (140, 0), logo(140))
 font = ImageFont.truetype(os.path.join(ROOT, "graphite", "assets", "fonts", "ChakraPetch-Bold.ttf"), 44)
 d = ImageDraw.Draw(wm); tw = d.textlength("GRAPHITE", font=font)
-d.text(((420 - tw) / 2, 160), "GRAPHITE", font=font, fill=(79, 227, 255, 255))
+d.text(((420 - tw) / 2, 160), "GRAPHITE", font=font, fill=(230, 232, 236, 255))
 wm.save(os.path.join(OUT, "watermark.png"))
 
 # throbber: rotating gradient arc, 36 frames
@@ -54,7 +54,7 @@ cl.save(os.path.join(OUT, "capslock.png"))
 
 open(os.path.join(OUT, "graphite.plymouth"), "w").write("""[Plymouth Theme]
 Name=Graphite
-Description=Graphite boot splash (crystal G logo)
+Description=Graphite boot splash (Design 3 logo)
 ModuleName=two-step
 
 [two-step]

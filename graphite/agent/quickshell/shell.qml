@@ -15,7 +15,7 @@
 // Window title "Graphite Agent"; IPC target "agent" (ask/stop/state/tab/quit).
 // Look (restyle): same palette as the Quickshell bar (Colors.qml, the active theme), the bar's
 // font (JetBrainsMono Nerd Font), 12 px rounded cards like the bar and the windows, pill buttons,
-// tabs and status chips (fully rounded). Header: crystal G + name + status pills; its empty space
+// tabs and status chips (fully rounded). Header: GraphiteOS logo + name + status pills; its empty space
 // drags the window (no title bar needed). Qt's own title bar is off through
 // QT_WAYLAND_DISABLE_WINDOWDECORATION=1 (Hyprland sets it; `graphite-agent toggle` sets it too).
 import Quickshell
@@ -176,12 +176,14 @@ ShellRoot {
         ColumnLayout {
             anchors { fill: parent; margins: 20 } spacing: 14
 
-            Item {   // header: crystal G, name, status pills; drag the empty space to move the window
+            Item {   // header: GraphiteOS logo, name, status pills; drag the empty space to move the window
                 Layout.fillWidth: true; implicitHeight: header.implicitHeight
                 MouseArea { anchors.fill: parent; cursorShape: Qt.OpenHandCursor; onPressed: win.startSystemMove() }
             RowLayout { id: header; anchors.fill: parent; spacing: 10
-                Image {   // crystal G, as on the bar
-                    source: "file:///usr/share/icons/hicolor/scalable/apps/graphiteos.svg"
+                Image {   // GraphiteOS logo, as on the bar
+                    // Design 3 mark: white/silver variant on dark themes, dark variant on light themes
+                    source: Colors.background.hslLightness > 0.5 ? "file:///usr/share/icons/hicolor/scalable/apps/graphiteos-light.svg"
+                                                                 : "file:///usr/share/icons/hicolor/scalable/apps/graphiteos.svg"
                     sourceSize.width: 22; sourceSize.height: 22; Layout.preferredWidth: 22; Layout.preferredHeight: 22
                 }
                 Text { text: "Graphite Agent"; color: Colors.foreground; font.family: root.uiFont; font.pixelSize: 18; font.bold: true }
