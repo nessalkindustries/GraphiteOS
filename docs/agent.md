@@ -253,3 +253,59 @@ refusal, is written as one JSON line to the system journal by the root helper it
 cannot edit it: `journalctl -t graphite-agent-helper` (lines start with `GRAPHITE_OP` and carry op,
 id, packages, ok, error or snapshot, and the requesting user's UID). The per-user task history stays
 in `graphite-agent audit`. Test: `tests/agent-oplog-check.sh`.
+
+## OS-native: diagnostics and snapshot-backed safe actions (Milestone 4)
+
+### `graphite diagnose` / `graphite-agent diagnose`
+
+A read-only health check (`--json` for the panel and scripts). It collects real signals and falls
+back gracefully when a tool is missing (that check is reported as *unavailable*, never as a
+problem):
+
+- boot and snapshot health (`graphite boot-status`): a failed post-update boot check or a boot
+  from the GRUB snapshot menu is **critical**, with `sudo graphite rollback <N>` as the fix
+- failed systemd units (system and user), with `systemctl status <unit>`
+- recent error-priority journal messages, and kernel/hardware errors (`dmesg`, else `journalctl -k`)
+- GPU / NVIDIA / laptop power (`graphite power status`, `lspci`): missing NVIDIA suspend services
+  or configuration suggest `sudo graphite power setup`
+- network, Bluetooth, audio, and disk space on `/` (warn above 85%, critical at 95% or more)
+
+Each finding has a severity (`ok`, `warn`, `critical`), a plain-English explanation and safe
+remediation commands. When nothing is wrong it says **System Healthy**. Exit status is 0 whenever
+the report was produced; read `severity` in the JSON.
+
+### `graphite-agent run-safe`: snapshot-backed system actions
+
+```
+graphite-agent run-safe [--dry-run] [--json] ACTION [ARG]   preview (--dry-run) or propose
+graphite-agent run-safe --yes [--json] ACTION [ARG]        run it: explicit approval on the CLI
+graphite-agent run-safe approve|deny ID                    approve / cancel a proposed action
+graphite-agent run-safe actions [--json]                   pending + recent snapshot-backed actions
+```
+
+Actions (fixed operations only, no shell): `install-app PKG`, `remove-app PKG`,
+`service-restart|service-enable|service-disable UNIT`, `power-profile performance|balanced|power-saver`,
+`power-setup`. Arguments are validated strictly (package names and the protected-package list,
+service unit names, core services such as dbus/systemd-* refused).
+
+- `--dry-run` changes nothing and shows the exact command, the risk level, whether a snapshot will
+  be created, and the rollback command (`sudo graphite rollback <ID>`).
+- Without `--dry-run` or `--yes` the action is only *proposed* (shown as a card in the agent panel);
+  nothing runs until `run-safe approve ID`, Approve on the card, or `--yes`.
+- Before the change, the privileged helper (`pkexec`, password every time) takes a labelled Snapper
+  snapshot of `/` (`graphite-agent: <action>`) and verifies it; if that fails, nothing is changed.
+  Package actions reuse the existing Stage 3 helper operations and their guards.
+- Every run is appended to `~/.local/state/graphite-agent/actions.jsonl` (0600) with time, action,
+  command, state and snapshot ID (also the approved/undone Stage 3 proposals). If Snapper is not
+  available the record says `snapshot_status: unavailable` with the reason and no snapshot ID.
+
+### Agent panel: OS Health & Quick Actions
+
+Under the tabs, the agent panel shows a health badge and **Run Diagnostics** (`graphite diagnose
+--json`). **Details** opens a drawer listing detected issues with **Copy fix** and **Ask agent**,
+preview cards for pending snapshot-backed actions (command, snapshot badge, Approve / Cancel), and
+**Recent snapshot actions** with their snapshot number and a **Rollback** button that asks for
+confirmation before running `pkexec graphite rollback <N>`.
+
+The model's tool list is unchanged: it still only proposes the three Stage 3 changes.
+Test: `tests/agent-os-native-check.sh`.

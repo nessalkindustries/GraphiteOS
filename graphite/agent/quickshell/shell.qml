@@ -49,6 +49,29 @@ ShellRoot {
     property bool spoken: false        // the last question was spoken: read the answer aloud
     property bool speaking: sayP.running
     readonly property string uiFont: "JetBrainsMono Nerd Font"   // the bar's font
+    // Milestone 4: OS Health & Quick Actions (graphite diagnose --json, snapshot-backed safe actions)
+    property var diag: ({})            // last graphite diagnose --json report
+    property bool diagOpen: false      // the health drawer is expanded
+    property bool diagRunning: diagP.running
+    property string confirmRollback: ""  // audit id whose Rollback is waiting for confirmation
+    property var safePending: []
+    property var safeRecent: []
+    property color healthColor: !root.diag.severity ? Colors.muted : root.diag.severity === "ok" ? Colors.accent : root.diag.severity === "warn" ? root.amber : Colors.red
+    property string healthLabel: root.diagRunning ? "Checking…" : !root.diag.severity ? "OS health: not checked" : root.diag.healthy ? "System Healthy" : (root.diag.issues || []).length + " issue(s) · " + root.diag.severity
+    function runDiag() { if (!diagP.running) diagP.running = true; }
+    function refreshSafe() { if (!safeP.running) safeP.running = true; }
+    function safeDecide(verb, id) { if (safeActP.running) return; safeActP.command = ["graphite-agent", "run-safe", verb, String(id), "--json"]; safeActP.running = true; }
+    function rollback(n) { if (rbP.running || !/^[0-9]+$/.test(String(n))) return; root.confirmRollback = ""; rbP.command = ["pkexec", "graphite", "rollback", String(n)]; rbP.running = true; }
+    function copyText(t) { clipP.command = ["sh", "-c", "printf %s \"$1\" | wl-copy", "graphite-copy", t]; clipP.running = true; root.note = "Copied."; }
+    function fixPrompt(c) {
+        let r = (c.remediation || []).join("; ");
+        return "My system check found: " + c.title + ". " + (c.explanation || "") + (r ? " The suggested safe steps are: " + r + "." : "") + " Explain what is wrong and what you can safely do about it.";
+    }
+    function issueLines() {
+        let out = [];
+        for (let c of (root.diag.issues || [])) out.push(c.title + ": " + (c.explanation || String(c.detail || "").split("\n")[0]) + ((c.remediation || []).length ? " | fix: " + c.remediation.join("; ") : ""));
+        return out;
+    }
 
     function refresh() { if (!notesP.running) notesP.running = true; if (!histP.running) histP.running = true; if (!actsP.running) actsP.running = true; }
     function decide(verb, id) { if (actP.running) return; actP.command = ["graphite-agent", verb, String(id), "--jsonl"]; actP.running = true; }
@@ -141,6 +164,18 @@ ShellRoot {
         stderr: StdioCollector { onStreamFinished: { if (this.text.trim().length) root.note = this.text.trim(); } }
         onExited: { root.refresh(); statusP.running = true; } }
     Timer { interval: 3000; repeat: true; running: true; onTriggered: if (!statusP.running) statusP.running = true }
+    Process { id: diagP; command: ["graphite", "diagnose", "--json"]
+        stdout: StdioCollector { onStreamFinished: { try { root.diag = JSON.parse(this.text); } catch (e) { root.note = "Diagnostics did not return a report."; } } } }
+    Process { id: safeP; command: ["graphite-agent", "run-safe", "actions", "--json"]; running: true
+        stdout: StdioCollector { onStreamFinished: { try { let m = JSON.parse(this.text); root.safePending = m.pending || []; root.safeRecent = m.recent || []; } catch (e) {} } } }
+    Process { id: safeActP   // Approve / Cancel on a pending snapshot-backed safe action
+        stdout: StdioCollector { onStreamFinished: { try { let m = JSON.parse(this.text); root.note = m.state === "done" ? "Done: " + m.summary + (m.snapshot ? " (snapshot #" + m.snapshot + ")" : " (no snapshot: " + (m.snapshot_detail || m.snapshot_status) + ")") : (m.text || m.error || m.state || ""); } catch (e) {} } }
+        onExited: { root.refreshSafe(); root.refresh(); } }
+    Process { id: rbP   // rollback to the snapshot taken before a safe action (polkit password prompt)
+        onExited: code => { root.note = code === 0 ? "Rolled back. Reboot to use the restored system." : "Rollback did not finish (exit " + code + ")."; root.refreshSafe(); } }
+    Process { id: clipP }
+    Timer { interval: 15000; repeat: true; running: true; onTriggered: { if (!root.diagRunning) root.runDiag(); root.refreshSafe(); } }
+    Component.onCompleted: root.runDiag()
 
     IpcHandler {
         target: "agent"
@@ -221,6 +256,61 @@ ShellRoot {
                 Btn { label: "History"; on: root.tab === "history"; onClicked: { root.tab = "history"; root.refresh(); } }
                 Btn { label: root.cl.enabled ? "Grok ☁" : "Grok"; on: root.tab === "grok"; onClicked: { root.tab = "grok"; statusP.running = true; } }
                 Item { Layout.fillWidth: true }
+            }
+
+            ColumnLayout {   // Milestone 4: OS Health & Quick Actions strip + drawer
+                Layout.fillWidth: true; spacing: 6
+                RowLayout { Layout.fillWidth: true; spacing: 8
+                    Rectangle { implicitHeight: 28; implicitWidth: hb.implicitWidth + 24; radius: 14; color: Colors.surface; border.color: root.healthColor; border.width: 1
+                        Row { id: hb; anchors.centerIn: parent; spacing: 6
+                            Rectangle { width: 8; height: 8; radius: 4; anchors.verticalCenter: parent.verticalCenter; color: root.healthColor }
+                            Text { text: root.healthLabel; color: Colors.foreground; font.family: root.uiFont; font.pixelSize: 12 } } }
+                    Btn { label: root.diagRunning ? "Checking…" : "Run Diagnostics"; implicitHeight: 28; onClicked: { root.diagOpen = true; root.runDiag(); } }
+                    Btn { label: root.diagOpen ? "Hide details" : "Details"; implicitHeight: 28; on: root.diagOpen; onClicked: root.diagOpen = !root.diagOpen }
+                    Text { text: root.safePending.length ? root.safePending.length + " safe action(s) waiting for approval" : ""; color: Colors.muted; font.family: root.uiFont; font.pixelSize: 12; elide: Text.ElideRight; Layout.fillWidth: true }
+                }
+                Rectangle { visible: root.diagOpen; Layout.fillWidth: true; implicitHeight: Math.min(260, dq.implicitHeight + 20); radius: 12; color: Colors.surface; clip: true
+                    border.color: Colors.overlay; border.width: 1
+                    Flickable { anchors { fill: parent; margins: 10 } contentHeight: dq.implicitHeight; clip: true
+                        ColumnLayout { id: dq; width: parent.width; spacing: 6
+                            Text { text: root.diag.severity ? root.diag.summary : "Press Run Diagnostics to check this computer."; color: Colors.foreground; font.family: root.uiFont; font.pixelSize: 13; font.bold: true; wrapMode: Text.Wrap; textFormat: Text.PlainText; Layout.fillWidth: true }
+                            Repeater { model: root.diag.issues || []
+                                delegate: ColumnLayout { Layout.fillWidth: true; spacing: 2
+                                    Text { text: (modelData.severity === "critical" ? "FAIL  " : "WARN  ") + modelData.title; color: modelData.severity === "critical" ? Colors.red : root.amber; font.family: root.uiFont; font.pixelSize: 12; font.bold: true; Layout.fillWidth: true }
+                                    Text { visible: !!modelData.explanation; text: modelData.explanation || ""; color: Colors.foreground; font.family: root.uiFont; font.pixelSize: 12; wrapMode: Text.Wrap; textFormat: Text.PlainText; Layout.fillWidth: true }
+                                    Text { text: modelData.detail || ""; color: Colors.muted; font.family: root.uiFont; font.pixelSize: 11; wrapMode: Text.Wrap; textFormat: Text.PlainText; Layout.fillWidth: true; maximumLineCount: 6; elide: Text.ElideRight }
+                                    Repeater { model: modelData.remediation || []
+                                        delegate: Text { text: "fix: " + modelData; color: Colors.foreground; font.family: root.uiFont; font.pixelSize: 12; textFormat: Text.PlainText; Layout.fillWidth: true } }
+                                    RowLayout { spacing: 8
+                                        Btn { label: "Copy fix"; implicitHeight: 26; visible: (modelData.remediation || []).length > 0; onClicked: root.copyText((modelData.remediation || []).join("\n")) }
+                                        Btn { label: "Ask agent"; implicitHeight: 26; onClicked: { root.tab = "ask"; root.send(root.fixPrompt(modelData)); } } } } }
+                            Text { visible: !!root.diag.healthy; text: "No problems detected." + ((root.diag.unavailable || []).length ? " Not checked (tool missing): " + root.diag.unavailable.join(", ") + "." : ""); color: Colors.muted; font.family: root.uiFont; font.pixelSize: 12; Layout.fillWidth: true }
+                            Repeater { model: root.safePending   // preview card: nothing runs until Approve
+                                delegate: Rectangle { Layout.fillWidth: true; radius: 12; color: Colors.overlay; border.color: Colors.accent; border.width: 1; implicitHeight: sc.implicitHeight + 20
+                                    ColumnLayout { id: sc; anchors { left: parent.left; right: parent.right; top: parent.top; margins: 10 } spacing: 4
+                                        Text { text: "Snapshot-backed system action · " + modelData.id + " · risk " + modelData.risk; color: Colors.muted; font.family: root.uiFont; font.pixelSize: 11 }
+                                        Text { text: modelData.summary; color: Colors.foreground; font.family: root.uiFont; font.pixelSize: 14; font.bold: true; wrapMode: Text.Wrap; textFormat: Text.PlainText; Layout.fillWidth: true }
+                                        Text { text: "command: " + modelData.command; color: Colors.muted; font.family: root.uiFont; font.pixelSize: 12; wrapMode: Text.Wrap; textFormat: Text.PlainText; Layout.fillWidth: true }
+                                        Rectangle { implicitHeight: 22; implicitWidth: sb.implicitWidth + 16; radius: 11; color: Colors.surface
+                                            border.color: modelData.snapshot && modelData.snapshot.will_create ? Colors.accent : root.amber; border.width: 1
+                                            Text { id: sb; anchors.centerIn: parent; font.family: root.uiFont; font.pixelSize: 11; color: Colors.foreground
+                                                text: modelData.snapshot && modelData.snapshot.will_create ? "Snapshot protected: / is snapshotted before the change" : "No snapshot possible: " + (modelData.snapshot ? modelData.snapshot.detail : "") } }
+                                        Text { visible: !!modelData.rollback; text: "rollback: " + (modelData.rollback || ""); color: Colors.muted; font.family: root.uiFont; font.pixelSize: 12; textFormat: Text.PlainText; Layout.fillWidth: true }
+                                        Repeater { model: modelData.details || []
+                                            delegate: Text { text: "• " + modelData; color: Colors.muted; font.family: root.uiFont; font.pixelSize: 12; wrapMode: Text.Wrap; textFormat: Text.PlainText; Layout.fillWidth: true } }
+                                        RowLayout { spacing: 8
+                                            Btn { label: safeActP.running ? "Working…" : "Approve"; on: true; onClicked: root.safeDecide("approve", modelData.id) }
+                                            Btn { label: "Cancel"; onClicked: root.safeDecide("deny", modelData.id) } } } } }
+                            Text { visible: root.safeRecent.length > 0; text: "Recent snapshot actions"; color: Colors.foreground; font.family: root.uiFont; font.pixelSize: 12; font.bold: true }
+                            Repeater { model: root.safeRecent.slice(0, 8)
+                                delegate: RowLayout { Layout.fillWidth: true; spacing: 8
+                                    Text { text: modelData.state || ""; color: modelData.state === "done" ? Colors.accent : (String(modelData.state).indexOf("fail") >= 0 ? Colors.red : Colors.muted); font.family: root.uiFont; font.pixelSize: 12; Layout.preferredWidth: 64 }
+                                    Text { text: (modelData.summary || "") + "  · " + (modelData.snapshot ? "snapshot #" + modelData.snapshot : "no snapshot (" + (modelData.snapshot_status || "none") + ")"); color: Colors.foreground; font.family: root.uiFont; font.pixelSize: 12; elide: Text.ElideRight; textFormat: Text.PlainText; Layout.fillWidth: true }
+                                    Btn { label: root.confirmRollback === modelData.id ? "Confirm rollback to #" + modelData.snapshot : "Rollback"; implicitHeight: 26
+                                        visible: !!modelData.snapshot && modelData.state !== "undone"
+                                        onClicked: root.confirmRollback === modelData.id ? root.rollback(modelData.snapshot) : root.confirmRollback = modelData.id }
+                                    Btn { label: "Keep"; implicitHeight: 26; visible: root.confirmRollback === modelData.id; onClicked: root.confirmRollback = "" } } }
+                        } } }
             }
 
             StackLayout { Layout.fillWidth: true; Layout.fillHeight: true

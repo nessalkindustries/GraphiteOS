@@ -41,6 +41,7 @@ Usage: graphite <command> [args]
   rollback N                  make snapshot N the new root (reboot afterwards)
   boot-status                 this boot (installed root or GRUB snapshot) and the last update's boot check
   secureboot status|plan|setup|sign|verify   opt-in Secure Boot with sbctl (docs/secure-boot.md)
+  diagnose [--json]           read-only health check with fixes (boot/snapshots, failed services, logs, GPU/power, disk)
   doctor                      health checks (services, portals, snapshots, firewall, zram, repo signatures, disk space, GPU driver)
   logs [PATH]                 collect a diagnostic tarball (default /tmp/graphite-logs-*.tar.gz; no secrets)
   install [args]              run the installer (install.sh)
@@ -636,6 +637,7 @@ case $cmd in
   boot-status) boot_check_cmd status "$@" ;;
   splash) splash "$@" ;;
   secureboot) exec graphite-secureboot "$@" ;;
+  diagnose) if command -v graphite-agent >/dev/null 2>&1; then exec graphite-agent diagnose "$@"; else echo "graphite diagnose needs graphite-agent (not installed)" >&2; exit 1; fi ;;
   doctor) doctor ;;
   logs) logs "$@" ;;
   install) exec "$GRAPHITE_PATH/install.sh" "$@" ;;

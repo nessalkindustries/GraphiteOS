@@ -46,13 +46,18 @@ No shell, no file edits by the model.
                                           in ~/.local/share/graphite-agent/models (from a local
                                           graphite-agent(-voice)-model package, else download,
                                           sha256)
+  graphite-agent diagnose [--json]        read-only health check (same as graphite diagnose)
+  graphite-agent run-safe [--dry-run] [--yes] ACTION [ARG]
+                                          snapshot-backed system action: preview, propose, or
+                                          run after explicit approval; run-safe approve|deny ID;
+                                          run-safe actions (recent snapshot-backed actions)
   graphite-agent serve [ARGS]             exec llama-server (graphite-llm.service runs this)
   graphite-agent daemon                   the session daemon (graphite-agent.service runs this)
 
 The model normally comes from the graphite-agent-model package (/usr/share/graphite-agent/models).
 """
 import glob, hashlib, http.client, json, os, platform, re, secrets, shutil, signal, socket, socketserver
-import sqlite3, ssl, struct, subprocess, sys, threading, time
+import sqlite3, ssl, struct, subprocess, sys, threading, time, fcntl
 import urllib.error, urllib.parse, urllib.request
 
 SHARE = os.environ.get("GRAPHITE_AGENT_SHARE", "/usr/share/graphite-agent")
@@ -1871,6 +1876,8 @@ def action_cmd(cmd, args):
         return 1
     def fail(msg, state_from, state_to, code=1):
         db.act_transition(aid, state_from, state_to, error=msg)
+        if cmd == "approve":
+            audit_proposal_action(a, "failed", error=msg)
         out.emit("result", id=aid, state=state_to, text=msg)
         return code
     if cmd == "deny":
@@ -1896,6 +1903,7 @@ def action_cmd(cmd, args):
         except (OSError, ValueError, KeyError) as e:
             return fail(f"failed: {e}. Check it, then use Undo or the snapshot.", ("running",), "failed")
         db.act_transition(aid, ("running",), "done", record=rec)
+        audit_proposal_action(a, "done", rec)
         snap = f" Snapshot #{rec['snapshot']} of / was taken first." if rec.get("snapshot") else ""
         out.emit("result", id=aid, state="done", text=f"Done: {a['plan']['summary']}.{snap} Undo is in History.")
         out.emit("done")
@@ -1912,6 +1920,7 @@ def action_cmd(cmd, args):
         except (OSError, ValueError, KeyError) as e:
             return fail(f"undo failed: {e}", ("undoing",), "undo_failed")
         db.act_transition(aid, ("undoing",), "undone", record=dict(a["record"], undo=res))
+        audit_proposal_action(a, "undone", res if isinstance(res, dict) else None)
         out.emit("result", id=aid, state="undone", text=f"Undone: {a['plan']['summary']}.")
         out.emit("done")
         return 0
@@ -2524,6 +2533,731 @@ def agents_cmd(args):
             print(f"  {a['name']:<9} {', '.join(a['tools']) if AGENTS[a['name']][1] else 'every tool'}")
     return 0
 
+# ---------------------------------------------------------------- Milestone 4: OS-native agent
+# Snapshot-backed safe system actions (run-safe) and structured diagnostics (diagnose).
+# These are CLI / panel features: the model's tool list is unchanged (it still only proposes the
+# three Stage 3 changes). No shell is used anywhere here; every action is a fixed operation with
+# validated arguments, and nothing mutating runs without an explicit approval (--yes on the CLI,
+# or Approve on the panel card).
+import fcntl
+
+STATE = os.environ.get("GRAPHITE_AGENT_STATE") or os.path.join(
+    os.environ.get("XDG_STATE_HOME") or os.path.expanduser("~/.local/state"), "graphite-agent")
+ACTIONS_LOG = os.path.join(STATE, "actions.jsonl")
+SAFE_PENDING = os.path.join(STATE, "safe-pending.json")
+SAFE_TTL = 600                               # a pending safe action expires after 10 minutes
+SAFE_TIMEOUT = 1800
+PKEXEC_BIN = os.environ.get("GRAPHITE_AGENT_PKEXEC", "pkexec").split()
+
+def _state_dir():
+    os.makedirs(STATE, mode=0o700, exist_ok=True)
+
+def audit_write(rec):
+    """Append one JSON line to the action log (0600). Never raises: logging must not undo a result."""
+    try:
+        _state_dir()
+        old = os.umask(0o077)
+        try:
+            fd = os.open(ACTIONS_LOG, os.O_WRONLY | os.O_APPEND | os.O_CREAT, 0o600)
+        finally:
+            os.umask(old)
+        with os.fdopen(fd, "a") as f:
+            fcntl.flock(f, fcntl.LOCK_EX)
+            f.write(json.dumps(rec, sort_keys=True, default=str) + "\n")
+        return True
+    except OSError:
+        return False
+
+def audit_read(n=50):
+    out = []
+    try:
+        with open(ACTIONS_LOG) as f:
+            for line in f:
+                try:
+                    r = json.loads(line)
+                    if isinstance(r, dict):
+                        out.append(r)
+                except ValueError:
+                    continue
+    except OSError:
+        pass
+    return out[-n:]
+
+def _iso(ts=None):
+    return time.strftime("%Y-%m-%dT%H:%M:%S%z", time.localtime(ts if ts is not None else time.time()))
+
+def find_bin(name):
+    """graphite's own commands: next to this script (repo checkout), on PATH, or /usr/share/graphite/bin."""
+    here = os.path.dirname(os.path.realpath(__file__))
+    for c in (shutil.which(name) or "", os.path.join(here, name), os.path.join(here, "..", "bin", name),
+              os.path.join("/usr/share/graphite/bin", name)):
+        if c and os.path.isfile(c) and os.access(c, os.X_OK):
+            return c
+    return None
+
+# --- safe actions: fixed operations only -----------------------------------------------------
+UNIT_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9:_.@-]{0,120}\.service")
+# never stopped/disabled/restarted by a safe action: the core of a running system
+UNIT_PROTECTED = re.compile(r"^(systemd-.*|dbus.*|.*display-manager|sddm|greetd.*|NetworkManager|"
+                            r"polkit|snapper-.*|graphite-boot-check)\.service$")
+SAFE_OPS = {
+    "install-app": (1, "high"), "remove-app": (1, "high"),
+    "service-restart": (1, "medium"), "service-enable": (1, "medium"), "service-disable": (1, "medium"),
+    "power-profile": (1, "low"), "power-setup": (0, "medium"),
+}
+SAFE_USAGE = ("usage: graphite-agent run-safe [--dry-run] [--json] ACTION [ARG]\n"
+              "       graphite-agent run-safe --yes [--json] ACTION [ARG]\n"
+              "       graphite-agent run-safe approve|deny ID [--json]\n"
+              "       graphite-agent run-safe list|actions [--json]\n"
+              "  ACTION: install-app PKG | remove-app PKG | service-restart|service-enable|service-disable UNIT.service\n"
+              "          power-profile performance|balanced|power-saver | power-setup")
+
+class SafeRefused(Exception):
+    pass
+
+def _unit(u):
+    u = (u or "").strip()
+    if u and "." not in u:
+        u += ".service"
+    if not UNIT_NAME.fullmatch(u):
+        raise SafeRefused(f"not a service unit name: {u[:80]!r}")
+    if UNIT_PROTECTED.match(u):
+        raise SafeRefused(f"{u} is a core system service; the assistant won't change it")
+    return u
+
+def safe_plan(op, args):
+    """Validate ACTION ARG and describe exactly what would run. Raises SafeRefused."""
+    if op not in SAFE_OPS:
+        raise SafeRefused(f"unknown action {op[:40]!r}")
+    nargs = SAFE_OPS[op][0]
+    if len(args) != nargs:
+        raise SafeRefused(f"{op} takes {nargs} argument{'s' if nargs != 1 else ''}")
+    arg = args[0].strip() if args else ""
+    if nargs and not arg:
+        raise SafeRefused(f"{op}: empty argument")
+    plan = {"action": op, "args": [arg] if nargs else [], "risk": SAFE_OPS[op][1], "privileged": True}
+    if op in ("install-app", "remove-app"):
+        name = arg.lower()
+        try:
+            p = (plan_install_app if op == "install-app" else plan_remove_app)(name)
+        except ValueError as e:
+            raise SafeRefused(str(e))
+        plan.update(args=[name], summary=p["summary"], details=p["details"], pre=p["pre"],
+                    command=f"pkexec graphite-agent-helper {'install' if op == 'install-app' else 'remove'} <action> {name}",
+                    snapshot_where="privileged helper (takes and verifies the snapshot, then runs pacman)")
+    elif op.startswith("service-"):
+        u = _unit(arg)
+        verb = op.split("-", 1)[1]
+        rc, o = _out(["systemctl", "show", "-p", "LoadState", "--value", "--", u])
+        if rc == 0 and o.strip() == "not-found":
+            raise SafeRefused(f"no service called {u}")
+        if verb == "enable" and _out(["systemctl", "is-enabled", "--", u])[1].strip() == "enabled":
+            raise SafeRefused(f"{u} is already enabled")
+        if verb == "disable" and _out(["systemctl", "is-enabled", "--", u])[1].strip() in ("disabled",):
+            raise SafeRefused(f"{u} is already disabled")
+        plan.update(args=[u], summary=f"{verb.capitalize()} the service {u}",
+                    command=f"pkexec graphite-agent-helper safe-service {verb} <action> {u}",
+                    details=[f"System change: asks for your password, then runs systemctl {verb} {u}.",
+                             "Undo: " + {"restart": "no undo needed (a restart changes no configuration)",
+                                         "enable": f"sudo systemctl disable {u}",
+                                         "disable": f"sudo systemctl enable {u}"}[verb]],
+                    snapshot_where="privileged helper")
+    elif op == "power-profile":
+        if arg not in ("performance", "balanced", "power-saver"):
+            raise SafeRefused("power-profile must be performance, balanced or power-saver")
+        pw = find_bin("graphite-power")
+        cur = _out([pw, "profile"])[1].strip() if pw else ""
+        if cur == arg:
+            raise SafeRefused(f"the power profile is already {arg}")
+        plan.update(args=[arg], privileged=False, summary=f"Set the power profile from {cur or 'unknown'} to {arg}",
+                    command=f"graphite power profile {arg}", pre={"profile": cur},
+                    details=["Runs as you (power-profiles-daemon); no password.",
+                             f"Undo: graphite power profile {cur}" if cur in ("performance", "balanced", "power-saver")
+                             else "Undo: set the previous profile again."],
+                    snapshot_where="privileged helper (snapshot only)")
+    else:  # power-setup
+        plan.update(summary="Apply Graphite's NVIDIA suspend/resume and laptop lid settings for this machine",
+                    command="pkexec graphite-agent-helper safe-power-setup <action>",
+                    details=["System change: asks for your password, then runs graphite power setup (idempotent).",
+                             "May rebuild the initramfs and GRUB menu; takes effect after a reboot."],
+                    snapshot_where="privileged helper")
+    return plan
+
+def snapper_state():
+    """(available, why): can a Btrfs snapshot of / be taken on this system? Read-only check."""
+    if not shutil.which("snapper"):
+        return False, "snapper is not installed"
+    fst = ""
+    try:
+        r = subprocess.run(["findmnt", "-no", "FSTYPE", "/"], capture_output=True, text=True, timeout=5)
+        fst = r.stdout.strip()
+    except (OSError, subprocess.TimeoutExpired):
+        pass
+    if fst and fst != "btrfs":
+        return False, f"/ is {fst}, not Btrfs"
+    if not os.path.isdir("/etc/snapper/configs") or not os.path.exists("/etc/snapper/configs/root"):
+        return False, "no snapper config 'root'"
+    return True, "snapper config 'root' on Btrfs"
+
+def safe_preview(plan):
+    avail, why = snapper_state()
+    p = dict(plan)
+    p["snapshot"] = {"will_create": avail, "label": "graphite-agent: " + plan["summary"][:120],
+                     "detail": why if not avail else "a labelled Snapper snapshot of / is taken and verified before the change; if it fails, nothing is changed"}
+    if not avail:
+        p["snapshot"]["detail"] = f"no snapshot can be taken here ({why}); the action will be refused unless it is a preview"
+    p["rollback"] = "sudo graphite rollback <ID>   (the snapshot ID is known once the snapshot is taken)" if avail else None
+    p["needs_approval"] = True
+    return p
+
+def _pending_load():
+    try:
+        with open(SAFE_PENDING) as f:
+            d = json.load(f)
+        if isinstance(d, dict) and isinstance(d.get("items"), list):
+            return d
+    except (OSError, ValueError):
+        pass
+    return {"next": 1, "items": []}
+
+def _pending_save(d):
+    _state_dir()
+    tmp = SAFE_PENDING + ".tmp"
+    old = os.umask(0o077)
+    try:
+        with open(tmp, "w") as f:
+            json.dump(d, f)
+    finally:
+        os.umask(old)
+    os.replace(tmp, SAFE_PENDING)
+
+def _pending_public(it):
+    return {k: it.get(k) for k in ("id", "state", "created", "action", "args", "summary", "details",
+                                    "command", "risk", "snapshot", "rollback", "privileged")}
+
+def safe_pending_list():
+    now = time.time()
+    d = _pending_load()
+    changed = False
+    for it in d["items"]:
+        if it["state"] == "awaiting_approval" and now - it["created"] > SAFE_TTL:
+            it["state"] = "expired"; changed = True
+    if changed:
+        _pending_save(d)
+    return d
+
+def _run_priv(helper_args):
+    """Run the privileged helper through pkexec. Returns (ok, result dict)."""
+    cmd = (PKEXEC_BIN if os.geteuid() != 0 else []) + [HELPER, *helper_args]
+    if os.geteuid() == 0 and os.environ.get("GRAPHITE_AGENT_PKEXEC_AS_ROOT") == "1":
+        cmd = PKEXEC_BIN + [HELPER, *helper_args]
+    try:
+        r = subprocess.run(cmd, capture_output=True, text=True, timeout=SAFE_TIMEOUT)
+    except (OSError, subprocess.TimeoutExpired) as e:
+        return False, {"error": f"could not run the helper: {e}; nothing was changed", "snapshot_status": "not run"}
+    res = {}
+    for line in reversed(r.stdout.splitlines()):
+        try:
+            res = json.loads(line)
+            break
+        except ValueError:
+            continue
+    if not isinstance(res, dict):
+        res = {}
+    if r.returncode in (126, 127) and not res:
+        return False, {"error": "not authorised (password dialog dismissed?); nothing was changed", "refused": True}
+    if r.returncode or not res.get("ok"):
+        res.setdefault("error", (r.stderr.strip().splitlines() or [f"exit {r.returncode}"])[-1][:300])
+        return False, res
+    return True, res
+
+def safe_execute(item):
+    """Run an approved safe action. Returns the audit record."""
+    op, args, aid = item["action"], item["args"], item["id"]
+    plan = safe_plan(op, args)           # validate again, outside any UI, at execution time
+    rec = {"time": _iso(), "ts": time.time(), "id": f"s{aid}", "source": item.get("source", "cli"),
+           "action": op, "args": args, "summary": plan["summary"], "command": plan["command"],
+           "risk": plan["risk"], "snapshot": None, "snapshot_status": "none", "rollback": None}
+    if op in ("install-app", "remove-app"):
+        ok, res = _run_priv(["install" if op == "install-app" else "remove", str(aid), args[0]])
+    elif op.startswith("service-"):
+        ok, res = _run_priv(["safe-service", op.split("-", 1)[1], str(aid), args[0]])
+    elif op == "power-setup":
+        ok, res = _run_priv(["safe-power-setup", str(aid)])
+    else:  # power-profile: snapshot through the helper first, then change as the user
+        ok, res = _run_priv(["safe-snapshot", str(aid), "power profile " + args[0]])
+        if ok:
+            pw = find_bin("graphite-power")
+            rc, o = _out([pw, "profile", args[0]], 60) if pw else (127, "")
+            if rc or _out([pw, "profile"])[1].strip() != args[0]:
+                ok, res = False, dict(res, error=f"could not set the power profile (exit {rc})")
+    snap = res.get("snapshot")
+    if isinstance(snap, int) and not isinstance(snap, bool) and snap > 0:
+        rec.update(snapshot=snap, snapshot_status="created", rollback=f"sudo graphite rollback {snap}")
+    else:
+        why = res.get("snapshot_status") or ("snapshot failed" if "snapshot" in str(res.get("error", "")) else "no snapshot recorded")
+        rec["snapshot_status"] = "unavailable" if res.get("snapshot_unavailable") else "not-created"
+        rec["snapshot_detail"] = str(why)[:200]
+    rec["state"] = "done" if ok else ("refused" if res.get("refused") else "failed")
+    if not ok:
+        rec["error"] = str(res.get("error", "failed"))[:300]
+    for k in ("added", "removed", "output"):
+        if k in res:
+            rec[k] = res[k]
+    audit_write(rec)
+    return rec
+
+def _print_preview(p, as_json, header):
+    if as_json:
+        print(json.dumps(p, sort_keys=True))
+        return
+    print(header)
+    print(f"  action:    {p['action']} {' '.join(p['args'])}".rstrip())
+    print(f"  summary:   {p['summary']}")
+    print(f"  command:   {p['command']}")
+    print(f"  risk:      {p['risk']}")
+    s = p["snapshot"]
+    print(f"  snapshot:  {'yes' if s['will_create'] else 'NO'}: {s['detail']}")
+    if s["will_create"]:
+        print(f"  label:     {s['label']}")
+        print(f"  rollback:  {p['rollback']}")
+    for d in p.get("details", []):
+        print(f"  - {d}")
+
+def run_safe_cmd(argv):
+    as_json = "--json" in argv
+    dry = "--dry-run" in argv
+    yes = "--yes" in argv
+    args = [a for a in argv if a not in ("--json", "--dry-run", "--yes")]
+    def err(msg, code=2):
+        if as_json:
+            print(json.dumps({"ok": False, "error": msg}))
+        else:
+            print(f"graphite-agent run-safe: {msg}", file=sys.stderr)
+        return code
+    if not args or args[0] in ("help", "-h", "--help"):
+        print(SAFE_USAGE)
+        return 0 if args else 2
+    sub = args[0]
+    if sub in ("list", "actions"):
+        return safe_actions_cmd(as_json, pending_only=(sub == "list"))
+    if sub in ("approve", "deny"):
+        if len(args) != 2 or not re.fullmatch(r"s?[0-9]{1,9}", args[1]):
+            return err(f"usage: run-safe {sub} ID")
+        if dry or yes:
+            return err("--dry-run/--yes don't apply to approve/deny")
+        sid = int(args[1].lstrip("s"))
+        d = safe_pending_list()
+        it = next((x for x in d["items"] if x["id"] == sid), None)
+        if not it:
+            return err(f"no pending safe action s{sid}", 1)
+        if it["state"] != "awaiting_approval":
+            return err(f"s{sid} is {it['state']}, not waiting for approval", 1)
+        if sub == "deny":
+            it["state"] = "denied"; _pending_save(d)
+            audit_write({"time": _iso(), "ts": time.time(), "id": f"s{sid}", "source": "panel", "action": it["action"],
+                         "args": it["args"], "summary": it["summary"], "state": "denied", "snapshot": None,
+                         "snapshot_status": "none"})
+            msg = f"Denied s{sid}; nothing was changed."
+            print(json.dumps({"ok": True, "id": f"s{sid}", "state": "denied", "text": msg}) if as_json else msg)
+            return 0
+        it["state"] = "running"; it["source"] = "panel"; _pending_save(d)
+        try:
+            rec = safe_execute(it)
+        except SafeRefused as e:
+            rec = {"time": _iso(), "ts": time.time(), "id": f"s{sid}", "action": it["action"], "args": it["args"],
+                   "summary": it["summary"], "state": "refused", "error": f"no longer valid ({e}); nothing was changed",
+                   "snapshot": None, "snapshot_status": "none"}
+            audit_write(rec)
+        it["state"] = rec["state"]; _pending_save(d)
+        return _print_result(rec, as_json)
+    # an action
+    if dry and yes:
+        return err("--dry-run and --yes can't be combined")
+    try:
+        plan = safe_plan(sub, args[1:])
+    except SafeRefused as e:
+        return err(str(e))
+    prev = safe_preview(plan)
+    if dry:
+        _print_preview(prev, as_json, "Preview only (dry run): nothing will be changed.")
+        return 0
+    if not yes:
+        # propose: store as waiting for approval, show the plan; nothing runs
+        d = safe_pending_list()
+        sid = d["next"]; d["next"] += 1
+        item = dict(prev, id=sid, state="awaiting_approval", created=time.time())
+        d["items"] = (d["items"] + [item])[-50:]
+        _pending_save(d)
+        prev = dict(prev, id=f"s{sid}", state="awaiting_approval")
+        _print_preview(prev, as_json, f"Proposed s{sid}: waiting for approval; nothing has changed.")
+        if not as_json:
+            print(f"  approve:   graphite-agent run-safe approve s{sid}   (or Approve on the card in the panel)")
+            print(f"  deny:      graphite-agent run-safe deny s{sid}")
+        return 0
+    # --yes: explicit approval on the command line
+    d = safe_pending_list()
+    sid = d["next"]; d["next"] += 1
+    item = dict(prev, id=sid, state="running", created=time.time(), source="cli --yes")
+    d["items"] = (d["items"] + [item])[-50:]
+    _pending_save(d)
+    rec = safe_execute(item)
+    item["state"] = rec["state"]; _pending_save(d)
+    return _print_result(rec, as_json)
+
+def _print_result(rec, as_json):
+    if as_json:
+        print(json.dumps(dict(rec, ok=rec["state"] == "done"), sort_keys=True))
+    else:
+        if rec["state"] == "done":
+            print(f"Done: {rec['summary']}.")
+        else:
+            print(f"{rec['state'].capitalize()}: {rec.get('error', '')}")
+        if rec.get("snapshot"):
+            print(f"Snapshot #{rec['snapshot']} of / was taken first. Roll back with: {rec['rollback']}")
+        else:
+            print(f"Snapshot: none ({rec.get('snapshot_detail') or rec.get('snapshot_status')}).")
+    return 0 if rec["state"] == "done" else 1
+
+def safe_actions_cmd(as_json, pending_only=False):
+    d = safe_pending_list()
+    pend = [_pending_public(x) | {"id": f"s{x['id']}"} for x in d["items"] if x["state"] == "awaiting_approval"]
+    recent = [] if pending_only else [r for r in audit_read(200)][-30:][::-1]
+    if as_json:
+        print(json.dumps({"pending": pend[::-1], "recent": recent}))
+        return 0
+    for p in pend[::-1]:
+        print(f"{p['id']}  waiting   {p['summary']}  [{p['command']}]")
+    for r in recent:
+        snap = f"snapshot #{r['snapshot']}" if r.get("snapshot") else f"snapshot: {r.get('snapshot_status', 'none')}"
+        print(f"{r.get('id', '')}  {r.get('state', ''):<9} {r.get('summary', '')}  ({snap})")
+    if not pend and not recent:
+        print("No snapshot-backed safe actions yet.")
+    return 0
+
+def audit_proposal_action(a, state, rec=None, error=None):
+    """Mirror a Stage 3 approve/undo result into the action log (snapshot-backed actions view)."""
+    rec = rec or {}
+    plan = a.get("plan") or {}
+    tool = a.get("tool")
+    cmd = {"install_app": "pkexec graphite-agent-helper install", "remove_app": "pkexec graphite-agent-helper remove",
+           "change_setting": "graphite-settings set / graphite-theme set"}.get(tool, tool)
+    if state == "undone":
+        cmd = "undo: " + cmd
+    snap = rec.get("snapshot")
+    e = {"time": _iso(), "ts": time.time(), "id": f"a{a['id']}", "source": "proposal", "action": tool,
+         "args": list((plan.get("args") or {}).values()), "summary": ("Undo: " if state == "undone" else "") + plan.get("summary", ""),
+         "command": cmd, "risk": "high" if plan.get("kind") == "system" else "low", "state": state,
+         "snapshot": snap if isinstance(snap, int) else None}
+    if isinstance(snap, int):
+        e.update(snapshot_status="created", rollback=f"sudo graphite rollback {snap}")
+    elif plan.get("kind") == "user":
+        e.update(snapshot_status="journal", snapshot_detail="your settings files were copied to the undo journal (History > Undo)")
+    else:
+        e.update(snapshot_status="not-created" if state in ("failed",) else "none")
+    if error:
+        e["error"] = str(error)[:300]
+    audit_write(e)
+
+# --- diagnostics: graphite diagnose / graphite-agent diagnose ---------------------------------
+# Read-only. Collects real signals with graceful fallbacks; a check whose tool is missing is
+# reported as "unavailable", never as a problem and never as healthy-by-assumption.
+DIAG_TIMEOUT = 15
+SEV_RANK = {"ok": 0, "unavailable": 0, "warn": 1, "critical": 2}
+
+# Test fixtures only (never set on an installed system): GRAPHITE_DIAGNOSE_FIXTURES=<dir> makes each
+# probe read <dir>/<name> instead of running the command: boot-status, systemctl-failed,
+# systemctl-failed-user, journal, dmesg, power, lspci, nmcli, bluetooth, audio, df. A file
+# "<name>.missing" means the tool is absent; "<name>.error" means it failed.
+DIAG_FIXTURES = os.environ.get("GRAPHITE_DIAGNOSE_FIXTURES", "")
+DIAG_PROBE = {"boot-status": "boot-status", "status": "boot-status", "journalctl": "journal", "dmesg": "dmesg",
+              "power": "power", "lspci": "lspci", "nmcli": "nmcli", "bluetoothctl": "bluetooth",
+              "wpctl": "audio", "df": "df", "ip": "ip"}
+
+def _diag_fixture(cmd):
+    if cmd[0] == "systemctl":
+        name = "systemctl-failed-user" if "--user" in cmd else "systemctl-failed"
+    elif cmd[0] == "journalctl" and "-k" in cmd:
+        name = "dmesg"
+    elif "boot-status" in cmd or cmd[-1] == "status" and "boot-check" in cmd[0]:
+        name = "boot-status"
+    else:
+        name = DIAG_PROBE.get(os.path.basename(cmd[0]), os.path.basename(cmd[0]))
+        if name == "graphite" and len(cmd) > 1:
+            name = DIAG_PROBE.get(cmd[1], cmd[1])
+    base = os.path.join(DIAG_FIXTURES, name)
+    if os.path.exists(base + ".missing"):
+        return 127, "", "not found"
+    if os.path.exists(base + ".error"):
+        return 1, "", _read(base + ".error").strip() or "failed"
+    if os.path.exists(base):
+        return 0, _read(base), ""
+    return 0, "", ""
+
+def _diag_run(cmd, timeout=DIAG_TIMEOUT):
+    if DIAG_FIXTURES:
+        return _diag_fixture(cmd)
+    try:
+        r = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout, stdin=subprocess.DEVNULL)
+        return r.returncode, r.stdout, r.stderr
+    except FileNotFoundError:
+        return 127, "", "not found"
+    except PermissionError:
+        return 126, "", "permission denied"
+    except (OSError, subprocess.TimeoutExpired) as e:
+        return 124, "", str(e)
+
+def _graphite_cmd(*args):
+    g = find_bin("graphite")
+    return [g, *args] if g else None
+
+def _check(cid, title, severity, detail, remediation=None, explanation=""):
+    return {"id": cid, "title": title, "severity": severity, "detail": detail,
+            "explanation": explanation, "remediation": remediation or []}
+
+def diag_boot():
+    bc = find_bin("graphite-boot-check")
+    cmd = [bc, "status"] if bc else _graphite_cmd("boot-status")
+    if not cmd:
+        return _check("boot", "Boot and snapshot health", "unavailable", "graphite boot-status is not available")
+    rc, o, e = _diag_run(cmd)
+    if rc or not o.strip():
+        return _check("boot", "Boot and snapshot health", "unavailable", f"graphite boot-status failed ({(e or o).strip()[:120] or rc})")
+    txt = o.strip()
+    st = re.search(r"^last update:\s*([a-z-]+)", txt, re.M)
+    st = st.group(1) if st else ""
+    pre = re.search(r"^undo snapshot:\s*#(\d+)", txt, re.M)
+    snap = re.search(r"^boot:\s*snapshot #(\d+)", txt, re.M)
+    if snap:
+        n = snap.group(1)
+        return _check("boot", "Boot and snapshot health", "critical", txt,
+                      [f"sudo graphite rollback {n}", "reboot"],
+                      f"This boot runs snapshot #{n} from the GRUB snapshot menu. It is temporary: changes are lost on reboot.")
+    if st == "failed":
+        rem = [f"sudo graphite rollback {pre.group(1)}", "reboot"] if pre else ["see docs/recovery.md"]
+        reason = re.search(r"^failure reason:\s*(.*)$", txt, re.M)
+        return _check("boot", "Boot and snapshot health", "critical", txt, rem,
+                      "The last update did not boot healthy" + (f" ({reason.group(1).strip()})" if reason else "") +
+                      (f". Snapshot #{pre.group(1)} is the system from before that update." if pre else "."))
+    if re.search(r"^root writable:\s*NO", txt, re.M):
+        return _check("boot", "Boot and snapshot health", "critical", txt, ["see docs/recovery.md"],
+                      "The root filesystem / is mounted read-only.")
+    if st == "pending":
+        return _check("boot", "Boot and snapshot health", "warn", txt, ["graphite boot-status"],
+                      "The last update has not been verified by a boot health check yet.")
+    return _check("boot", "Boot and snapshot health", "ok", txt)
+
+def _failed_units(scope):
+    cmd = ["systemctl"] + (["--user"] if scope == "user" else []) + ["--failed", "--no-legend", "--plain", "--no-pager"]
+    rc, o, e = _diag_run(cmd)
+    if rc == 127:
+        return None
+    if rc:
+        return None if scope == "user" else []
+    units = []
+    for line in o.splitlines():
+        parts = line.replace("●", " ").split()
+        if parts and "." in parts[0]:
+            units.append(parts[0])
+    return units
+
+def diag_services():
+    sysu = _failed_units("system")
+    if sysu is None:
+        return _check("services", "Failed systemd services", "unavailable", "systemctl is not available or systemd is not running")
+    usru = _failed_units("user") or []
+    allu = [("system", u) for u in sysu] + [("user", u) for u in usru]
+    if not allu:
+        return _check("services", "Failed systemd services", "ok", "no failed units (system and user)")
+    rem = []
+    for scope, u in allu[:10]:
+        p = "--user " if scope == "user" else ""
+        rem += [f"systemctl {p}status {u}", f"journalctl {p}-u {u} -b --no-pager"]
+    names = ", ".join(u + (" (user)" if s == "user" else "") for s, u in allu)
+    return _check("services", "Failed systemd services", "warn", f"{len(allu)} failed unit(s): {names}", rem,
+                  "These services stopped with an error. Their status and journal show why.")
+
+def diag_journal():
+    rc, o, e = _diag_run(["journalctl", "-p", "err..emerg", "-b", "-n", "40", "--no-pager", "-o", "short"])
+    if rc == 127:
+        return _check("journal", "Recent system errors", "unavailable", "journalctl is not available")
+    if rc:
+        return _check("journal", "Recent system errors", "unavailable", f"the journal can't be read ({(e or o).strip()[:120] or rc})")
+    lines = [l for l in o.splitlines() if l.strip() and not l.startswith("-- ")]
+    if not lines:
+        return _check("journal", "Recent system errors", "ok", "no errors logged this boot")
+    return _check("journal", "Recent system errors", "warn", "\n".join(lines[-40:]),
+                  ["journalctl -p err..emerg -b --no-pager"],
+                  f"{len(lines)} error-priority journal message(s) this boot.")
+
+DMESG_BAD = re.compile(r"(?i)(i/o error|hardware error|mce:|machine check|nvme.*(error|timeout)|ata\d+.*(error|failed)|"
+                       r"firmware.*(fail|error)|gpu hang|fallen off the bus|xid|out of memory|oom-kill|"
+                       r"usb .*device descriptor read|pcie bus error|critical medium error|thermal.*(critical|shutdown))")
+
+def diag_kernel():
+    rc, o, e = _diag_run(["dmesg", "--level=err,crit,alert,emerg"])
+    src = "dmesg"
+    if rc:
+        rc2, o2, e2 = _diag_run(["journalctl", "-k", "-p", "err..emerg", "-b", "--no-pager", "-o", "short"])
+        if rc2:
+            return _check("kernel", "Hardware and kernel errors", "unavailable",
+                          "kernel messages can't be read (dmesg restricted and no journal access)")
+        o, src = o2, "journalctl -k"
+    lines = [l for l in o.splitlines() if l.strip() and not l.startswith("-- ")]
+    bad = [l for l in lines if DMESG_BAD.search(l)]
+    if not lines:
+        return _check("kernel", "Hardware and kernel errors", "ok", f"no kernel errors this boot ({src})")
+    if bad:
+        return _check("kernel", "Hardware and kernel errors", "warn", "\n".join(bad[-20:]),
+                      ["journalctl -k -p err..emerg -b --no-pager"],
+                      f"{len(bad)} kernel message(s) point at hardware, driver, firmware or memory problems.")
+    return _check("kernel", "Hardware and kernel errors", "ok",
+                  f"{len(lines)} kernel error-level message(s), none indicating hardware problems ({src})\n" + "\n".join(lines[-5:]))
+
+def diag_power():
+    cmd = _graphite_cmd("power", "status")
+    if not cmd:
+        return _check("power", "GPU, NVIDIA and laptop power", "unavailable", "graphite power is not available")
+    rc, o, e = _diag_run(cmd, 20)
+    if rc and not o.strip():
+        return _check("power", "GPU, NVIDIA and laptop power", "unavailable", f"graphite power status failed ({(e or o).strip()[:120] or rc})")
+    txt = o.strip()
+    gpus = []
+    rc2, o2, _ = _diag_run(["lspci", "-nn"])
+    if rc2 == 0:
+        gpus = [l for l in o2.splitlines() if re.search(r"(VGA compatible controller|3D controller|Display controller)", l)]
+    detail = txt + ("\nGPUs (lspci): " + "; ".join(g.strip() for g in gpus) if gpus else "")
+    issues, rem = [], []
+    nv = re.search(r"^gpu:\s*(NVIDIA \(Turing|hybrid)", txt, re.M)
+    if nv and re.search(r"^nvidia drv:\s*installed", txt, re.M):
+        if re.search(r"^nvidia conf:\s*not applied", txt, re.M):
+            issues.append("the NVIDIA Wayland/suspend configuration is not applied")
+        missing = [u for u in ("nvidia-suspend", "nvidia-resume", "nvidia-hibernate")
+                   if re.search(rf"^{u}:\s*(disabled|not enabled|masked|not-found)", txt, re.M)]
+        if missing:
+            issues.append("NVIDIA sleep service(s) not enabled: " + ", ".join(missing))
+        if issues:
+            rem.append("sudo graphite power setup")
+    elif nv:
+        issues.append("an NVIDIA GPU is present but no NVIDIA driver is installed")
+        rem.append("graphite gpu setup")
+    if re.search(r"^lid:\s*systemd default", txt, re.M):
+        issues.append("Graphite's laptop lid settings are not applied")
+        rem.append("sudo graphite power setup")
+    if issues:
+        return _check("power", "GPU, NVIDIA and laptop power", "warn", detail, list(dict.fromkeys(rem)), "; ".join(issues) + ".")
+    return _check("power", "GPU, NVIDIA and laptop power", "ok", detail)
+
+def diag_network():
+    rc, o, e = _diag_run(["nmcli", "-t", "-f", "STATE,CONNECTIVITY", "general"])
+    if rc == 0:
+        state, _, conn = o.strip().partition(":")
+        if state.startswith("connected") and conn in ("full", "limited", "unknown", ""):
+            sev = "warn" if conn == "limited" else "ok"
+            return _check("network", "Network", sev, f"NetworkManager: {state}, connectivity {conn or 'unknown'}",
+                          ["nmcli device status"] if sev == "warn" else [],
+                          "Connected, but the internet check reports limited connectivity." if sev == "warn" else "")
+        if state in ("disconnected", "disconnecting"):
+            return _check("network", "Network", "warn", f"NetworkManager: {state}", ["nmcli device status", "nmcli radio all"],
+                          "No network connection is active.")
+        return _check("network", "Network", "ok", f"NetworkManager: {state}")
+    rc, o, e = _diag_run(["ip", "route", "show", "default"])
+    if rc:
+        return _check("network", "Network", "unavailable", "neither nmcli nor ip is available")
+    if o.strip():
+        return _check("network", "Network", "ok", "default route: " + o.strip().splitlines()[0])
+    return _check("network", "Network", "warn", "no default route", ["ip route", "ip link"], "This computer has no route to the network.")
+
+def diag_bluetooth():
+    rc, o, e = _diag_run(["bluetoothctl", "show"])
+    if rc == 127:
+        return _check("bluetooth", "Bluetooth", "unavailable", "bluetoothctl is not installed")
+    if rc or "Controller" not in o:
+        return _check("bluetooth", "Bluetooth", "ok", "no Bluetooth controller found")
+    powered = re.search(r"Powered:\s*(\w+)", o)
+    blocked = re.search(r"PowerState:\s*off-blocked", o)
+    if blocked:
+        return _check("bluetooth", "Bluetooth", "warn", "Bluetooth is blocked (rfkill)", ["rfkill list bluetooth"], "Bluetooth is soft/hard blocked.")
+    return _check("bluetooth", "Bluetooth", "ok", f"controller present, powered: {powered.group(1) if powered else 'unknown'}")
+
+def diag_audio():
+    rc, o, e = _diag_run(["wpctl", "status"])
+    if rc == 127:
+        return _check("audio", "Audio", "unavailable", "wpctl (WirePlumber) is not installed")
+    if rc:
+        return _check("audio", "Audio", "warn", f"PipeWire/WirePlumber is not responding ({(e or o).strip()[:120] or rc})",
+                      ["systemctl --user status pipewire wireplumber"], "The audio server did not answer.")
+    sinks = o.split("Sinks:", 1)[1] if "Sinks:" in o else ""
+    sinks = sinks.split("Sources:", 1)[0]
+    have = [l for l in sinks.splitlines() if re.search(r"\d+\.", l)]
+    if not have:
+        return _check("audio", "Audio", "warn", "no audio output (sink) found", ["wpctl status"], "No audio output device is available.")
+    return _check("audio", "Audio", "ok", f"{len(have)} audio output(s)")
+
+def diag_disk():
+    rc, o, e = _diag_run(["df", "-h", "/"])
+    if rc or len(o.splitlines()) < 2:
+        return _check("disk", "Disk space on /", "unavailable", "df failed")
+    line = o.splitlines()[-1]
+    m = re.search(r"(\d+)%", line)
+    if not m:
+        return _check("disk", "Disk space on /", "unavailable", "could not parse df output")
+    pct = int(m.group(1))
+    cleanup = ["sudo pacman -Sc", "sudo journalctl --vacuum-size=200M", "graphite snapshots"]
+    if pct >= 95:
+        return _check("disk", "Disk space on /", "critical", line.strip(), cleanup, f"/ is {pct}% full; updates and snapshots may fail.")
+    if pct > 85:
+        return _check("disk", "Disk space on /", "warn", line.strip(), cleanup, f"/ is {pct}% full.")
+    return _check("disk", "Disk space on /", "ok", line.strip())
+
+def diagnose():
+    checks = []
+    for fn in (diag_boot, diag_services, diag_journal, diag_kernel, diag_power, diag_network,
+               diag_bluetooth, diag_audio, diag_disk):
+        try:
+            checks.append(fn())
+        except Exception as e:      # a broken probe is reported, never crashes the report
+            checks.append(_check(fn.__name__[5:], fn.__name__[5:], "unavailable", f"check failed: {type(e).__name__}: {e}"))
+    issues = [c for c in checks if c["severity"] in ("warn", "critical")]
+    sev = max((c["severity"] for c in checks), key=lambda s: SEV_RANK[s])
+    if sev not in ("warn", "critical"):
+        sev = "ok"
+    unavail = [c["id"] for c in checks if c["severity"] == "unavailable"]
+    if not issues:
+        summary = "System Healthy" + (f" ({len(unavail)} check(s) unavailable: {', '.join(unavail)})" if unavail else "")
+    else:
+        summary = f"{len(issues)} issue(s) found: " + "; ".join(c["title"] for c in issues)
+    return {"ok": True, "severity": sev, "healthy": not issues, "summary": summary, "generated": _iso(),
+            "checks": checks, "issues": issues, "unavailable": unavail}
+
+def diagnose_cmd(argv):
+    args = list(argv)
+    if args and args[0] in ("-h", "--help", "help"):
+        print("usage: graphite diagnose [--json]   (same as: graphite-agent diagnose [--json])\n"
+              "Read-only health check: boot/snapshots, failed services, journal and kernel errors,\n"
+              "GPU/NVIDIA/power, network, Bluetooth, audio, disk space.")
+        return 0
+    if any(a != "--json" for a in args):
+        print("usage: graphite diagnose [--json]", file=sys.stderr)
+        return 2
+    rep = diagnose()
+    if "--json" in args:
+        print(json.dumps(rep, sort_keys=True))
+        return 0
+    mark = {"ok": "OK  ", "warn": "WARN", "critical": "FAIL", "unavailable": "----"}
+    print(f"Graphite diagnostics: {rep['summary']}  [{rep['severity']}]")
+    for c in rep["checks"]:
+        first, *rest = (c["detail"] or "").splitlines() or [""]
+        print(f"  {mark[c['severity']]}  {c['title']}: {first}")
+        if c["severity"] in ("warn", "critical"):
+            for l in rest[:12]:
+                print(f"          {l}")
+            if c["explanation"]:
+                print(f"        {c['explanation']}")
+            for rmd in c["remediation"]:
+                print(f"        fix: {rmd}")
+    return 0
+
 def main(argv):
     cmd = argv[0] if argv else "toggle"
     if cmd == "ask":
@@ -2560,6 +3294,14 @@ def main(argv):
         return say_cmd(argv[1:])
     if cmd == "voice":
         return voice_toggle()
+    if cmd == "diagnose":
+        return diagnose_cmd(argv[1:])
+    if cmd in ("run-safe", "safe-actions"):
+        try:
+            return run_safe_cmd(argv[1:] if cmd == "run-safe" else ["actions", *argv[1:]])
+        except OSError as e:
+            print(f"graphite-agent: {e}", file=sys.stderr)
+            return 1
     if cmd in ("actions", "approve", "deny", "undo"):
         try:
             return action_cmd(cmd, argv[1:])

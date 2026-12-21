@@ -13,6 +13,9 @@ verifies it exists; if that fails nothing is changed. Prints one JSON line.
   graphite-agent-helper remove ID PKG               snapshot, pacman -Rns PKG (leaf apps only)
   graphite-agent-helper uninstall ID PKG...         undo of install: pacman -Rn exactly these
   graphite-agent-helper reinstall ID --deps A,B|- PKG...   undo of remove: pacman -S, then -D --asdeps
+  graphite-agent-helper safe-service restart|enable|disable ID UNIT.service   snapshot, systemctl
+  graphite-agent-helper safe-power-setup ID         snapshot, graphite power setup
+  graphite-agent-helper safe-snapshot ID DESC       snapshot only (DESC: short action text)
 """
 import json, os, re, shutil, subprocess, sys
 
@@ -115,16 +118,83 @@ def snapshot(desc):
         rc, o, e = run(SNAPPER + ["-c", "root", "create", "--type", "single", "--cleanup-algorithm",
                                   "number", "--print-number", "--description", desc[:200]], 300)
     except (OSError, subprocess.TimeoutExpired) as ex:
-        done(False, error=f"snapshot failed ({ex}); nothing was changed")
+        done(False, snapshot_unavailable=isinstance(ex, FileNotFoundError),
+             snapshot_status="snapper is not installed" if isinstance(ex, FileNotFoundError) else f"snapshot failed: {ex}",
+             error=f"snapshot failed ({ex}); nothing was changed")
     num = o.strip().splitlines()[-1].strip() if o.strip() else ""
     if rc or not num.isdigit():
-        done(False, error=f"snapshot failed ({(e or o).strip()[:200] or rc}); nothing was changed")
+        why = (e or o).strip()[:200] or str(rc)
+        un = bool(re.search(r"(?i)not.*btrfs|no config|not found|does not exist|unknown config", why))
+        done(False, snapshot_unavailable=un, snapshot_status=f"snapshot failed: {why}",
+             error=f"snapshot failed ({why}); nothing was changed")
     rc, o, _ = run(SNAPPER + ["-c", "root", "list", "--columns", "number"], 120)
     if rc or num not in o.split():
         done(False, error=f"snapshot {num} could not be verified; nothing was changed")
     return int(num)
 
+
+# --- Milestone 4: snapshot-backed safe system actions (graphite-agent run-safe) ---------------
+# Same rules as the package operations: fixed operations only, arguments validated here again,
+# a labelled and verified snapshot of / first; if the snapshot fails nothing is changed.
+UNIT_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9:_.@-]{0,120}\.service")
+UNIT_PROTECTED = re.compile(r"^(systemd-.*|dbus.*|.*display-manager|sddm|greetd.*|NetworkManager|"
+                            r"polkit|snapper-.*|graphite-boot-check)\.service$")
+
+def safe_main(a):
+    op = a[0]
+    if op == "safe-service":
+        if len(a) != 4 or a[1] not in ("restart", "enable", "disable") or not re.fullmatch(r"[0-9]{1,9}", a[2]):
+            done(False, error="usage: safe-service restart|enable|disable ID UNIT.service")
+        verb, aid, unit = a[1], a[2], a[3]
+        OPLOG.update(op=f"safe-service {verb}", id=aid, args=[unit[:128]])
+        if not UNIT_NAME.fullmatch(unit):
+            done(False, error=f"not a service unit name: {unit[:80]!r}; nothing was changed")
+        if UNIT_PROTECTED.match(unit):
+            done(False, error=f"{unit} is a core system service; nothing was changed")
+        rc, o, _ = run(["systemctl", "show", "-p", "LoadState", "--value", "--", unit], 30)
+        if rc == 0 and o.strip() == "not-found":
+            done(False, error=f"no service called {unit}; nothing was changed")
+        snap = snapshot(f"graphite-agent: {verb} service {unit} (action s{aid})"[:200])
+        rc, o, e = run(["systemctl", verb, "--", unit], 300)
+        if rc:
+            done(False, snapshot=snap, error=f"systemctl {verb} {unit} failed: {((e or o).strip().splitlines() or [str(rc)])[-1][:200]} (snapshot {snap} was taken first)")
+        if verb == "restart":
+            st = run(["systemctl", "is-active", "--", unit], 30)[1].strip()
+            if st != "active":
+                done(False, snapshot=snap, error=f"{unit} is {st or 'not active'} after the restart (snapshot {snap} was taken first)")
+        else:
+            st = run(["systemctl", "is-enabled", "--", unit], 30)[1].strip()
+            want = "enabled" if verb == "enable" else "disabled"
+            if st != want and not (verb == "enable" and st in ("static", "indirect", "alias", "generated")):
+                done(False, snapshot=snap, error=f"{unit} is {st or 'unknown'}, not {want} (snapshot {snap} was taken first)")
+        done(True, snapshot=snap, output=f"{unit}: {verb} done")
+    if op == "safe-power-setup":
+        if len(a) != 2 or not re.fullmatch(r"[0-9]{1,9}", a[1]):
+            done(False, error="usage: safe-power-setup ID")
+        OPLOG.update(op=op, id=a[1])
+        gp = shutil.which("graphite-power") or "/usr/share/graphite/bin/graphite-power"
+        if not os.path.exists(gp):
+            done(False, error="graphite power is not installed; nothing was changed")
+        snap = snapshot(f"graphite-agent: graphite power setup (action s{a[1]})")
+        rc, o, e = run([gp, "setup"], 1500)
+        if rc:
+            done(False, snapshot=snap, error=f"graphite power setup failed: {((e or o).strip().splitlines() or [str(rc)])[-1][:200]} (snapshot {snap} was taken first)")
+        done(True, snapshot=snap, output=o.strip()[-1000:])
+    if op == "safe-snapshot":
+        # snapshot only (the change itself runs as the user afterwards, e.g. the power profile)
+        if len(a) != 3 or not re.fullmatch(r"[0-9]{1,9}", a[1]):
+            done(False, error="usage: safe-snapshot ID DESCRIPTION")
+        desc = re.sub(r"[^A-Za-z0-9 ._:-]", "", a[2])[:120].strip()
+        if not desc:
+            done(False, error="empty description; nothing was changed")
+        OPLOG.update(op=op, id=a[1], args=[desc])
+        snap = snapshot(f"graphite-agent: {desc} (action s{a[1]})")
+        done(True, snapshot=snap)
+    done(False, error="unknown safe operation")
+
 def main(a):
+    if a and a[0] in ("safe-service", "safe-power-setup", "safe-snapshot"):
+        safe_main(a)
     if len(a) < 3 or a[0] not in ("install", "remove", "uninstall", "reinstall") or not re.fullmatch(r"[0-9]{1,9}", a[1]):
         done(False, error="usage: install|remove|uninstall|reinstall ID PKG...")
     op, aid, rest = a[0], a[1], a[2:]
