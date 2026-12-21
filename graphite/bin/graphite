@@ -40,6 +40,7 @@ Usage: graphite <command> [args]
   apps list|search|install|remove      app store backend (Arch repos + optional Flathub; Settings > Apps)
   store [open|close|catalog|bundles|search Q|install ID|remove ID]  Graphite Store: curated apps + Gaming/Developer/Creator bundles (snapshot first)
   keybinds                    keybinding cheatsheet (also Super+K)
+  backup status|configure|init|run|snapshots|restore|verify|schedule   encrypted backups (restic): USB/disk, SFTP NAS, S3/R2 (docs/backups.md)
   snapshots                   list Snapper snapshots of /
   rollback N                  make snapshot N the new root (reboot afterwards)
   boot-status                 this boot (installed root or GRUB snapshot) and the last update's boot check
@@ -644,6 +645,9 @@ case $cmd in
          elif [[ -x $(dirname "$(readlink -f "$0")")/graphite-store-backend ]]; then "$(dirname "$(readlink -f "$0")")/graphite-store-backend" "$@"
          else graphite-store-backend "$@"; fi ;;
     esac ;;
+  backup|backups) if [[ -x $GRAPHITE_PATH/bin/graphite-backup ]]; then "$GRAPHITE_PATH/bin/graphite-backup" "$@"
+         elif [[ -x $(dirname "$(readlink -f "$0")")/graphite-backup ]]; then "$(dirname "$(readlink -f "$0")")/graphite-backup" "$@"
+         else graphite-backup "$@"; fi ;;
   snapshots) snapshots ;;
   rollback) rollback "$@" ;;
   boot-status) boot_check_cmd status "$@" ;;

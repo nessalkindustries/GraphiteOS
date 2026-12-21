@@ -532,7 +532,7 @@ grep -q '^ParallelDownloads' "$CONF" || sed -i '/^\[options\]/a ParallelDownload
 # pacstrap only needs the official repos; a signed [graphite] db would fail here
 # because its key is not in the live keyring (it is trusted in the target below)
 PSCONF=$(mktemp); sed '/^\[graphite\]/,$d' "$CONF" > "$PSCONF"
-BASE_PKGS=(base linux linux-lts linux-firmware amd-ucode intel-ucode btrfs-progs cryptsetup grub efibootmgr sudo networkmanager nano vim man-db cups nss-mdns avahi fprintd sbctl os-prober ntfs-3g)
+BASE_PKGS=(base linux linux-lts linux-firmware amd-ucode intel-ucode btrfs-progs cryptsetup grub efibootmgr sudo networkmanager nano vim man-db restic cups nss-mdns avahi fprintd sbctl os-prober ntfs-3g)
 if [[ -f $GRAPHITE_SRC/packages/base.txt ]]; then mapfile -t BASE_PKGS < <(sed -e 's/#.*//' -e '/^[[:space:]]*$/d' "$GRAPHITE_SRC/packages/base.txt"); fi
 if [[ $METHOD == image ]]; then install_image
 else retry pacstrap -C "$PSCONF" -K "$MNT" "${BASE_PKGS[@]}"; fi

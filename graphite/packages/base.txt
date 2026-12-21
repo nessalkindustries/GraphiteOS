@@ -16,6 +16,7 @@ networkmanager
 nano
 vim
 man-db
+restic
 cups
 nss-mdns
 avahi
