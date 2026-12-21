@@ -57,6 +57,8 @@ render() {
   mkdir -p "$HOME/.config/quickshell/graphite-bar"
   mkdir -p "$HOME/.config/quickshell/graphite-settings"   # desk-6 Settings app uses the same palette
   cp -f "$OUT/quickshell-colors.qml" "$HOME/.config/quickshell/graphite-settings/Colors.qml"
+  mkdir -p "$HOME/.config/quickshell/graphite-store"   # Graphite Store uses the same palette
+  cp -f "$OUT/quickshell-colors.qml" "$HOME/.config/quickshell/graphite-store/Colors.qml"
   mkdir -p "$HOME/.config/quickshell/graphite-firstboot"  # desk-7 first-boot setup too
   cp -f "$OUT/quickshell-colors.qml" "$HOME/.config/quickshell/graphite-firstboot/Colors.qml"
   mkdir -p "$HOME/.config/quickshell/graphite-installer"  # eco-4 graphical installer

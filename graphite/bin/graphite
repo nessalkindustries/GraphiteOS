@@ -36,6 +36,7 @@ Usage: graphite <command> [args]
   profile status|gaming|creator|...    install a workload profile (Steam/gamescope, OBS/VA-API/NVENC)
   sync list|export|import              settings to/from a tarball, folder/USB or git repo (no cloud)
   apps list|search|install|remove      app store backend (Arch repos + optional Flathub; Settings > Apps)
+  store [open|close|catalog|bundles|search Q|install ID|remove ID]  Graphite Store: curated apps + Gaming/Developer/Creator bundles (snapshot first)
   keybinds                    keybinding cheatsheet (also Super+K)
   snapshots                   list Snapper snapshots of /
   rollback N                  make snapshot N the new root (reboot afterwards)
@@ -632,6 +633,13 @@ case $cmd in
   fetch) exec graphite-fetch "$@" ;;
   installer|install-gui) graphite-installer "$@" ;;
   apps) graphite-apps "$@" ;;
+  store)
+    case ${1:-open} in
+      open|toggle|close) graphite-store "$@" ;;
+      *) if [[ -x $GRAPHITE_PATH/bin/graphite-store-backend ]]; then "$GRAPHITE_PATH/bin/graphite-store-backend" "$@"
+         elif [[ -x $(dirname "$(readlink -f "$0")")/graphite-store-backend ]]; then "$(dirname "$(readlink -f "$0")")/graphite-store-backend" "$@"
+         else graphite-store-backend "$@"; fi ;;
+    esac ;;
   snapshots) snapshots ;;
   rollback) rollback "$@" ;;
   boot-status) boot_check_cmd status "$@" ;;
