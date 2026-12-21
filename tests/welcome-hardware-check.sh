@@ -123,7 +123,7 @@ check "graphite welcome dispatches to graphite-welcome" 'grep -q "^  welcome) gr
 check "graphite hardware dispatches to graphite-hardware" 'grep -q "^  hardware)" "$B/graphite" && bash "$B/graphite" hardware --help | grep -q "graphite-hardware"'
 check "graphite help lists welcome + hardware" 'bash "$B/graphite" help | grep -q "welcome \[open" && bash "$B/graphite" help | grep -q "hardware status"'
 check "desktop entry + XDG autostart entry (Exec=graphite-welcome --autostart)" 'grep -q "^Exec=graphite-welcome$" graphite/assets/applications/graphite-welcome.desktop && grep -q "^Exec=graphite-welcome --autostart$" graphite/assets/autostart/graphite-welcome.desktop'
-check "PKGBUILD pkgrel >= 42 and installs desktop + autostart entries" '[[ $(sed -n "s/^pkgrel=//p" graphite/pkgs/graphite-config/PKGBUILD) == 42 ]] && grep -q "usr/share/applications/graphite-welcome.desktop" graphite/pkgs/graphite-config/PKGBUILD && grep -q "etc/xdg/autostart/graphite-welcome.desktop" graphite/pkgs/graphite-config/PKGBUILD'
+check "PKGBUILD pkgrel >= 42 and installs desktop + autostart entries" '[[ $(sed -n "s/^pkgrel=//p" graphite/pkgs/graphite-config/PKGBUILD) -ge 42 ]] && grep -q "usr/share/applications/graphite-welcome.desktop" graphite/pkgs/graphite-config/PKGBUILD && grep -q "etc/xdg/autostart/graphite-welcome.desktop" graphite/pkgs/graphite-config/PKGBUILD'
 check "migration for existing users exists and starts with an echo" '[[ -f graphite/migrations/1798200000.sh ]] && sed -n 2p graphite/migrations/1798200000.sh | grep -q "^echo "'
 for p in cups nss-mdns avahi fprintd sbctl; do check "base.txt has $p (one per line)" 'grep -qx "$p" graphite/packages/base.txt'; done
 
