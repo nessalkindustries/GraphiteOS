@@ -27,6 +27,8 @@ Usage: graphite <command> [args]
   splash on|off|status        Plymouth boot splash (initramfs hook + 'splash' on the kernel cmdline)
   control [status|...]       control center: volume, brightness, Wi-Fi, Bluetooth, power, theme (Super+A)
   settings [get|set K V|...]  Settings app: appearance, display, input, network, about (Super+I)
+  welcome [open|reset|status]   Welcome wizard: network, displays, theme, hardware check, apps & backups
+  hardware status|printers|fingerprint|secureboot|monitors   hardware readiness, printing, fingerprint, Secure Boot plan, dock layout
   firstboot [open|reset|...]  guided first-boot setup (theme, wallpaper, privacy, profiles, optional linux-zen, Secure Boot)
   installer [open|status|...] graphical installer (live ISO; graphite-iso-install is the unattended path)
   gpu status|plan|setup       detect Intel/AMD/NVIDIA GPUs and install the matching driver stack
@@ -623,7 +625,9 @@ case $cmd in
   keybinds) graphite-keybinds "$@" ;;
   control) graphite-control "$@" ;;
   settings) graphite-settings "$@" ;;
-  firstboot|welcome) graphite-firstboot "$@" ;;
+  firstboot) graphite-firstboot "$@" ;;
+  welcome) graphite-welcome "$@" ;;
+  hardware) if [[ -x $GRAPHITE_PATH/bin/graphite-hardware ]]; then "$GRAPHITE_PATH/bin/graphite-hardware" "$@"; elif [[ -x $(dirname "$(readlink -f "$0")")/graphite-hardware ]]; then "$(dirname "$(readlink -f "$0")")/graphite-hardware" "$@"; else graphite-hardware "$@"; fi ;;
   gpu) graphite-gpu "$@" ;;
   power) if [[ -x $GRAPHITE_PATH/bin/graphite-power ]]; then "$GRAPHITE_PATH/bin/graphite-power" "$@"; elif [[ -x $(dirname "$(readlink -f "$0")")/graphite-power ]]; then "$(dirname "$(readlink -f "$0")")/graphite-power" "$@"; else graphite-power "$@"; fi ;;
   audio) graphite-audio "$@" ;;

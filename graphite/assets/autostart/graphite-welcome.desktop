@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Version=1.0
+Name=Welcome to Graphite
+Comment=Opens the Welcome wizard at login until it is finished or turned off
+Exec=graphite-welcome --autostart
+Icon=graphiteos
+Terminal=false
+X-GNOME-Autostart-enabled=true

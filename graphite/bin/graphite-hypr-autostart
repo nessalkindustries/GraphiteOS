@@ -20,6 +20,7 @@ run graphite-wallpaper
 run hypridle
 run sh -c '[ -f ~/.config/graphite/privacy/no-clipboard ] || exec wl-paste --watch cliphist store'
 run /usr/lib/polkit-kde-authentication-agent-1
-run graphite-welcome
+run graphite-welcome --autostart
+run graphite-monitor-hotplug   # clamshell/dock layout on monitor connect/disconnect
 run graphite-firstboot auto     # guided setup until finished once
 run graphite-installer auto     # live ISO only: graphical installer

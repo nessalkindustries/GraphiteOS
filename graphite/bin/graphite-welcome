@@ -1,5 +1,48 @@
 #!/usr/bin/env bash
-# One-time welcome notification on the live session
-[ -f "$HOME/.cache/graphite-welcomed" ] && exit 0
-mkdir -p "$HOME/.cache"; touch "$HOME/.cache/graphite-welcomed"
-notify-send "Welcome to Graphite" "SUPER+Enter: terminal · SUPER+D: apps · SUPER+G: game mode"
+# Graphite Welcome wizard launcher (Quickshell window, config graphite-welcome).
+# Usage: graphite-welcome [--autostart] | graphite-welcome open|close|status|reset|complete
+#        graphite-welcome status-json | themes | set-theme PRESET | open-app NAME   (backend, JSON)
+# --autostart (login): exits 0 quietly when ~/.config/graphite/welcome-done exists, on the live ISO,
+# or while the guided first-boot setup (graphite-firstboot) has not finished yet; otherwise opens
+# the wizard. Without arguments the wizard always opens (e.g. from the app launcher).
+# Plain 'graphite-welcome' at login used to show a one-time notification; it now opens the wizard.
+set -uo pipefail
+HERE=$(dirname "$(readlink -f "$0")")
+G=$HOME/.config/graphite
+DONE=$G/welcome-done
+running() { pgrep -f '(^|/)qs -c graphite-welcome' >/dev/null; }
+live() { [[ -d /run/archiso ]] || grep -q 'archisobasedir' /proc/cmdline 2>/dev/null; }
+backend() { if [[ -x $HERE/graphite-welcome-backend ]]; then exec "$HERE/graphite-welcome-backend" "$@"; fi; exec graphite-welcome-backend "$@"; }
+colors() {   # palette from graphite-theme; copy the bar's if this config has none yet
+  local d=$HOME/.config/quickshell/graphite-welcome b=$HOME/.config/quickshell/graphite-bar/Colors.qml
+  mkdir -p "$d"
+  if [[ -f $b ]] && ! cmp -s "$b" "$d/Colors.qml"; then cp "$b" "$d/Colors.qml"; fi
+  if [[ ! -f $d/shell.qml && -f /etc/skel/.config/quickshell/graphite-welcome/shell.qml ]]; then
+    cp /etc/skel/.config/quickshell/graphite-welcome/shell.qml "$d/shell.qml"
+  fi
+}
+open_win() {
+  if ! command -v qs >/dev/null 2>&1; then
+    echo "The Graphite Welcome wizard needs Quickshell (qs), which is not installed." >&2; exit 1
+  fi
+  colors
+  running || setsid -f qs -c graphite-welcome >/dev/null 2>&1 < /dev/null
+}
+
+case ${1:-open} in
+  --autostart|autostart)
+    [[ -f $DONE ]] && exit 0
+    live && exit 0
+    # the older guided setup opens at first login too; don't stack two setup windows
+    [[ -f $G/firstboot-done ]] || exit 0
+    open_win; exit 0 ;;
+  open) open_win ;;
+  close) pkill -f '(^|/)qs -c graphite-welcome' 2>/dev/null; exit 0 ;;
+  status) [[ -f $DONE ]] && echo "welcome=done" || echo "welcome=pending" ;;
+  reset) rm -f "$DONE"; echo "The Welcome wizard will open at the next login (or: graphite welcome)" ;;
+  complete) mkdir -p "$G"; date -Is > "$DONE"; echo "welcome=done" ;;
+  status-json) shift; backend status --json "$@" ;;
+  themes|set-theme|open-app) backend "$@" ;;
+  -h|--help|help) sed -n '2,8p' "$0" | sed 's/^# \{0,1\}//' ;;
+  *) echo "usage: graphite-welcome [--autostart|open|close|status|reset|complete]" >&2; exit 2 ;;
+esac
