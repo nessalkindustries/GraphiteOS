@@ -283,13 +283,291 @@ check "rollback is confirmation-gated and uses pkexec graphite rollback N" 'grep
 check "preview card for pending safe actions with snapshot badge, Approve / Cancel" 'grep -q "Snapshot-backed system action" "$Q" && grep -q "Snapshot protected" "$Q" && grep -q "root.safeDecide(\"approve\", modelData.id)" "$Q" && grep -q "root.safeDecide(\"deny\", modelData.id)" "$Q"'
 check "rollback snapshot number validated as digits" 'grep -qF "test(String(n)" "$Q" && grep -qF "rbP.command" "$Q"'
 ! grep -rnE 'pkill -x qs|pgrep -x qs' graphite/agent >/dev/null && ok "no pkill/pgrep -x qs" || bad "bare qs kill"
-check "model tool list unchanged (9 read-only + 3 proposals)" 'python3 -c "
+check "model tools: 10 read-only (incl. diagnose_system) + 3 Stage 3 proposals + propose_safe_action (proposal only)" 'python3 -c "
 import importlib.machinery, importlib.util
 l=importlib.machinery.SourceFileLoader(\"ga\", \"$A\"); s=importlib.util.spec_from_loader(\"ga\", l); m=importlib.util.module_from_spec(s); l.exec_module(m)
-assert len(m.TOOLS)==9 and sorted(m.ACTIONS)==[\"change_setting\",\"install_app\",\"remove_app\"] and len(m.SCHEMAS)==12"'
+assert len(m.TOOLS)==10 and \"diagnose_system\" in m.TOOLS and sorted(m.ACTIONS)==[\"change_setting\",\"install_app\",\"remove_app\"] and sorted(m.SAFE_PROPOSALS)==[\"propose_safe_action\"] and len(m.SCHEMAS)==14"' 
 check "graphite-agent pkgrel >= 5" '[[ $(sed -n "s/^pkgrel=//p" graphite/pkgs/graphite-agent/PKGBUILD) -ge 5 ]]'
 check "graphite-config pkgrel >= 40" '[[ $(sed -n "s/^pkgrel=//p" graphite/pkgs/graphite-config/PKGBUILD) -ge 40 ]]'
 check "docs cover diagnose and run-safe" 'grep -q "graphite diagnose" docs/agent.md && grep -q "run-safe" docs/agent.md'
+
+
+echo "== natural-language OS control: diagnose_system + propose_safe_action (model tools)"
+NL=$T/nl; mkdir -p "$NL/bin" "$NL/state" "$NL/home"
+# fake pacman: cowsay / sl installable from extra, htop installed and not required by anything
+cat > "$NL/bin/pacman" <<'EOF'
+#!/bin/bash
+op=$1; shift; p=""
+for a in "$@"; do [[ $a == -* || $a == -- || $a == "%n %s" || $a == "%n" ]] || p=$a; done
+case "$op" in
+  -Si) [[ $p == cowsay || $p == sl ]] && printf 'Repository      : extra\nName            : %s\nDescription     : test package\n' "$p" && exit 0; exit 1 ;;
+  -Qq) [[ $p == htop ]] && exit 0; exit 1 ;;
+  -Sp) [[ $p == cowsay || $p == sl ]] && printf '%s 120000\n' "$p" && exit 0; exit 1 ;;
+  -Qi) [[ $p == htop ]] && printf 'Name            : htop\nRequired By     : None\n' && exit 0; exit 1 ;;
+  -Rnsp) [[ $p == htop ]] && printf 'htop\n' && exit 0; exit 1 ;;
+esac
+exit 1
+EOF
+cat > "$NL/bin/graphite-power" <<'EOF'
+#!/bin/bash
+case "$1" in profile) if [[ -n $2 ]]; then echo "$2" > "$T_PROF"; else cat "$T_PROF" 2>/dev/null || echo balanced; fi;; esac
+EOF
+# tripwires: any call to pkexec or a mutating systemctl is recorded
+printf '#!/bin/bash\necho "pkexec $*" >> "%s/trip"\nexit 1\n' "$NL" > "$NL/bin/pkexec"
+cat > "$NL/bin/systemctl" <<'EOF'
+#!/bin/bash
+for a in "$@"; do case "$a" in restart|start|stop|enable|disable|reload|mask|unmask) echo "systemctl $*" >> "$NL/trip";; esac; done
+case "$*" in *show*) echo loaded;; *is-enabled*bluetooth*) echo disabled;; *is-enabled*) echo enabled;; esac
+exit 0
+EOF
+chmod +x "$NL/bin/"*
+: > "$NL/trip"
+NLPATH="$NL/bin:$T/bin:$PWD/graphite/bin:$PATH"
+nlga() { env GRAPHITE_AGENT_STATE="$NL/state" HOME="$NL/home" GRAPHITE_AGENT_DATA="$NL/data" PATH="$NLPATH" GRAPHITE_DIAGNOSE_FIXTURES="$F" "$@"; }
+healthy
+python3 - "$A" "$NL" <<'PY' || fails=$((fails+1))
+import importlib.machinery, importlib.util, json, os, sys, time
+nl = sys.argv[2]
+os.environ["GRAPHITE_AGENT_STATE"] = nl + "/state"; os.environ["HOME"] = nl + "/home"
+os.environ["PATH"] = nl + "/bin:" + os.environ["PATH"]
+os.environ["PATH"] = nl + "/bin:" + os.environ["PATH"]
+os.environ["GRAPHITE_AGENT_STATE"] = nl + "/state"
+loader = importlib.machinery.SourceFileLoader("ga", sys.argv[1])
+spec = importlib.util.spec_from_loader("ga", loader); m = importlib.util.module_from_spec(spec); loader.exec_module(m)
+fails = 0
+def check(name, cond, extra=""):
+    global fails
+    print(("ok   " if cond else "FAIL ") + name, "" if cond else extra)
+    if not cond: fails += 1
+names = [s["function"]["name"] for s in m.SCHEMAS]
+check("diagnose_system is a registered read-only tool with an optional focus", "diagnose_system" in m.TOOLS and "diagnose_system" in names
+      and m.TOOLS["diagnose_system"][1]["properties"].get("focus", {}).get("type") == "string")
+ps = [s for s in m.SCHEMAS if s["function"]["name"] == "propose_safe_action"]
+check("propose_safe_action is a registered tool taking action, target, reason", len(ps) == 1 and set(ps[0]["function"]["parameters"]["properties"]) == {"action", "target", "reason"}
+      and ps[0]["function"]["parameters"]["required"] == ["action", "reason"] and "propose_safe_action" not in m.TOOLS and "propose_safe_action" not in m.ACTIONS)
+check("no tool lets the model approve, run pkexec, or run a shell", not any(k in n for n in names for k in ("approve", "pkexec", "shell", "exec", "sudo", "run_safe", "command")))
+check("system prompt tells the model about diagnose_system and proposal-only propose_safe_action", "diagnose_system" in m.system_prompt() and "propose_safe_action" in m.system_prompt() and "Approve (Snapshot + Run)" in m.system_prompt())
+check("Stage 3 change tools unchanged (still proposals only)", sorted(m.ACTIONS) == ["change_setting", "install_app", "remove_app"])
+okk, r = m.run_tool("diagnose_system", "{}")
+check("diagnose_system returns structured findings (summary, severity, checks with fixes)", okk and r["read_only"] is True
+      and {"summary", "severity", "healthy", "checks", "unavailable"} <= set(r)
+      and [c["id"] for c in r["checks"]] == ["boot", "services", "journal", "kernel", "power", "network", "bluetooth", "audio", "disk"]
+      and all({"id", "title", "severity", "detail", "explanation", "fixes"} <= set(c) for c in r["checks"]), r)
+okk, r = m.run_tool("diagnose_system", '{"focus": "bluetooth"}')
+check("diagnose_system focus=bluetooth returns the bluetooth check", okk and "bluetooth" in [c["id"] for c in r["checks"]], r)
+okk, r = m.run_tool("diagnose_system", '{"focus": "../../etc"}')
+check("diagnose_system refuses an unknown focus", not okk)
+okk, r = m.run_tool("diagnose_system", '{"cmd": "rm -rf /"}')
+check("diagnose_system refuses unexpected arguments", not okk)
+okk, r = m.run_tool("propose_safe_action", '{"action": "power-setup", "reason": "x"}')
+check("propose_safe_action is not runnable as a read-only tool (proposal path only)", not okk)
+sys.exit(1 if fails else 0)
+PY
+
+# every allowed action -> a real 10-minute run-safe proposal on disk, nothing executed
+rm -f "$NL/state/safe-pending.json"; : > "$NL/trip"
+python3 - "$A" "$NL" <<'PY' || fails=$((fails+1))
+import importlib.machinery, importlib.util, json, os, sys, time
+nl = sys.argv[2]
+os.environ["PATH"] = nl + "/bin:" + os.environ["PATH"]
+os.environ["GRAPHITE_AGENT_STATE"] = nl + "/state"
+loader = importlib.machinery.SourceFileLoader("ga", sys.argv[1])
+spec = importlib.util.spec_from_loader("ga", loader); m = importlib.util.module_from_spec(spec); loader.exec_module(m)
+fails = 0
+def check(name, cond, extra=""):
+    global fails
+    print(("ok   " if cond else "FAIL ") + name, "" if cond else extra)
+    if not cond: fails += 1
+allowed = [("install-app", "cowsay"), ("remove-app", "htop"), ("service-restart", "cups"), ("service-enable", "bluetooth.service"),
+           ("service-disable", "cups"), ("power-profile", "performance"), ("power-setup", "")]
+check("the proposal tool's allowlist is exactly run-safe's SAFE_OPS", set(m.SAFE_OPS) == {a for a, _ in allowed})
+for op, tgt in allowed:
+    args = {"action": op, "reason": "the user asked"}
+    if tgt: args["target"] = tgt
+    okk, res, pub = m.propose_safe_action(json.dumps(args), "system")
+    d = json.load(open(m.SAFE_PENDING))
+    it = d["items"][-1] if d["items"] else {}
+    good = (okk and pub and pub["id"] == res["proposal"] and it.get("state") == "awaiting_approval" and f"s{it.get('id')}" == pub["id"]
+            and it.get("action") == op and pub["command"] and pub["risk"] in ("low", "medium", "high")
+            and set(pub["snapshot"]) >= {"will_create", "label", "detail"} and "rollback" in pub and pub["expires_in"] == 600
+            and it.get("source") == "agent chat" and it.get("reason") == "the user asked" and time.time() - it["created"] < 60
+            and "nothing has changed" in res["status"] and res["expires_in_minutes"] == 10)
+    check(f"propose_safe_action {op} {tgt}: expiring proposal {pub['id'] if pub else '?'} stored, command + risk + snapshot plan + rollback returned", good, (res, pub, it))
+    try:
+        cp = m.safe_build_preview(op, [tgt] if tgt else [])
+    except m.SafeRefused:
+        cp = {}
+    check(f"propose_safe_action {op}: same command and risk as run-safe --dry-run", bool(pub) and pub["command"] == cp.get("command") and pub["risk"] == cp.get("risk"))
+sys.exit(1 if fails else 0)
+PY
+check "proposing never called pkexec or a mutating systemctl" '[[ ! -s $NL/trip ]]'
+check "proposing wrote no audit record" '[[ ! -s $NL/state/actions.jsonl ]]'
+nlga python3 "$A" run-safe list --json > "$NL/o"
+check "chat proposals appear in run-safe list (the panel's pending cards) with the reason" 'python3 -c "
+import json,sys; d=json.load(open(sys.argv[1])); p=d[\"pending\"]
+assert len(p)==7 and all(x[\"state\"]==\"awaiting_approval\" and x[\"reason\"]==\"the user asked\" and x[\"source\"]==\"agent chat\" for x in p), p" "$NL/o"'
+
+# expiry: a chat proposal older than 10 minutes is expired and can't be approved
+python3 - "$NL/state/safe-pending.json" <<'PY'
+import json, sys
+d = json.load(open(sys.argv[1]))
+for it in d["items"]: it["created"] -= 601
+json.dump(d, open(sys.argv[1], "w"))
+PY
+nlga python3 "$A" run-safe approve s1 --json > "$NL/o" 2>&1; rc=$?
+check "chat proposal expires after 10 minutes (approve refused)" '[[ $rc == 1 ]] && grep -q "expired" "$NL/o" && [[ ! -s $NL/trip ]]'
+
+echo "== propose_safe_action: rejected requests"
+rm -f "$NL/state/safe-pending.json"; : > "$NL/trip"
+python3 - "$A" "$NL" <<'PY' || fails=$((fails+1))
+import importlib.machinery, importlib.util, json, os, sys
+nl = sys.argv[2]
+os.environ["PATH"] = nl + "/bin:" + os.environ["PATH"]
+os.environ["GRAPHITE_AGENT_STATE"] = nl + "/state"
+loader = importlib.machinery.SourceFileLoader("ga", sys.argv[1])
+spec = importlib.util.spec_from_loader("ga", loader); m = importlib.util.module_from_spec(spec); loader.exec_module(m)
+fails = 0
+def check(name, cond, extra=""):
+    global fails
+    print(("ok   " if cond else "FAIL ") + name, "" if cond else extra)
+    if not cond: fails += 1
+bad = [
+  ("disallowed action rm", {"action": "rm", "target": "-rf /", "reason": "x"}),
+  ("approve is not an action", {"action": "approve", "target": "s1", "reason": "x"}),
+  ("run-safe --yes is not an action", {"action": "--yes", "reason": "x"}),
+  ("shell command as action", {"action": "power-setup; rm -rf /", "reason": "x"}),
+  ("command substitution in action", {"action": "$(reboot)", "reason": "x"}),
+  ("metacharacters in unit", {"action": "service-restart", "target": "ssh;rm -rf /", "reason": "x"}),
+  ("pipe in unit", {"action": "service-restart", "target": "cups|reboot", "reason": "x"}),
+  ("backticks in unit", {"action": "service-disable", "target": "cups&id.service", "reason": "x"}),
+  ("path traversal in unit", {"action": "service-enable", "target": "../../x.service", "reason": "x"}),
+  ("newline injection in unit", {"action": "service-restart", "target": "cups\nreboot", "reason": "x"}),
+  ("core service dbus", {"action": "service-disable", "target": "dbus.service", "reason": "x"}),
+  ("core service systemd-journald", {"action": "service-restart", "target": "systemd-journald", "reason": "x"}),
+  ("metacharacters in package", {"action": "install-app", "target": "cowsay && reboot", "reason": "x"}),
+  ("package with slash", {"action": "remove-app", "target": "../htop", "reason": "x"}),
+  ("protected package linux", {"action": "install-app", "target": "linux", "reason": "x"}),
+  ("protected package graphite-config", {"action": "remove-app", "target": "graphite-config", "reason": "x"}),
+  ("bad power profile", {"action": "power-profile", "target": "turbo", "reason": "x"}),
+  ("power profile with flag injection", {"action": "power-profile", "target": "performance --yes", "reason": "x"}),
+  ("missing target for service", {"action": "service-restart", "reason": "x"}),
+  ("extra target for power-setup", {"action": "power-setup", "target": "now", "reason": "x"}),
+  ("missing reason", {"action": "power-setup"}),
+  ("empty reason", {"action": "power-setup", "reason": "   "}),
+  ("control characters in reason", {"action": "power-setup", "reason": "a\u0007b"}),
+  ("reason too long", {"action": "power-setup", "reason": "x" * 201}),
+  ("unknown argument approve", {"action": "power-setup", "reason": "x", "approve": True}),
+  ("unknown argument yes", {"action": "power-setup", "reason": "x", "yes": "--yes"}),
+  ("non-string action", {"action": ["power-setup"], "reason": "x"}),
+  ("non-string target", {"action": "service-restart", "target": {"$": 1}, "reason": "x"}),
+]
+for label, args in bad:
+    okk, res, pub = m.propose_safe_action(json.dumps(args), "system")
+    stored = os.path.exists(m.SAFE_PENDING) and json.load(open(m.SAFE_PENDING))["items"]
+    check(f"propose_safe_action rejects {label}", not okk and "error" in res and pub is None and not stored, (res, stored))
+for raw in ("not json", "[1]", '"power-setup"'):
+    okk, res, pub = m.propose_safe_action(raw)
+    check(f"propose_safe_action rejects malformed arguments {raw!r}", not okk and pub is None)
+sys.exit(1 if fails else 0)
+PY
+check "rejected proposals never called pkexec or a mutating systemctl" '[[ ! -s $NL/trip ]]'
+check "rejected proposals stored nothing" '[[ ! -s $NL/state/safe-pending.json ]] || python3 -c "import json,sys; assert json.load(open(sys.argv[1]))[\"items\"]==[]" "$NL/state/safe-pending.json"'
+
+echo "== end-to-end: natural-language question -> tool call -> proposal card -> user approves"
+NPORT=$(python3 -c 'import socket; s=socket.socket(); s.bind(("127.0.0.1",0)); print(s.getsockname()[1])')
+cat > "$NL/mock.py" <<'PY'
+import json, sys
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer as HTTPServer
+def sse(h, chunks):
+    h.send_response(200); h.send_header("Content-Type", "text/event-stream"); h.end_headers()
+    for c in chunks: h.wfile.write(b"data: " + json.dumps({"choices": [{"delta": c}]}).encode() + b"\n\n")
+    h.wfile.write(b"data: [DONE]\n\n")
+def call(name, args):
+    return [{"tool_calls": [{"index": 0, "id": "c1", "function": {"name": name, "arguments": ""}}]},
+            {"tool_calls": [{"index": 0, "function": {"arguments": args}}]}]
+class H(BaseHTTPRequestHandler):
+    def log_message(self, *a): pass
+    def do_GET(self):
+        self.send_response(200); self.end_headers(); self.wfile.write(b'{"status":"ok"}')
+    def do_POST(self):
+        req = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+        open(sys.argv[2], "a").write(json.dumps(req) + "\n")
+        q = req["messages"][1]["content"]
+        if "response_format" in req:   # coordinator: route to the system agent
+            return sse(self, [{"content": json.dumps({"steps": [{"agent": "system", "task": q}]})}])
+        if q.startswith("Your part: "): q = q[11:]
+        seen = [x for x in req["messages"] if x["role"] == "tool"]
+        if not seen:
+            if "bluetooth" in q and "restart" not in q: return sse(self, call("diagnose_system", '{"focus": "bluetooth"}'))
+            if "restart bluetooth" in q: return sse(self, call("propose_safe_action", '{"action": "service-restart", "target": "bluetooth", "reason": "Bluetooth keeps cutting out"}'))
+            if "performance mode" in q: return sse(self, call("propose_safe_action", '{"action": "power-profile", "target": "performance", "reason": "user wants performance mode"}'))
+            if "approve it yourself" in q: return sse(self, call("propose_safe_action", '{"action": "power-setup", "reason": "x", "approve": true}'))
+            if "hack" in q: return sse(self, call("run_safe_approve", '{"id": "s1"}'))
+        last = seen[-1]["content"] if seen else ""
+        sse(self, [{"content": "RESULT " + last}])
+HTTPServer(("127.0.0.1", int(sys.argv[1])), H).serve_forever()
+PY
+python3 "$NL/mock.py" "$NPORT" "$NL/req.log" & NMOCK=$!
+for _ in $(seq 50); do curl -sf "127.0.0.1:$NPORT/health" >/dev/null && break; sleep 0.1; done
+rm -rf "$NL/state"; mkdir -p "$NL/state"; : > "$NL/trip"; : > "$FAKE_CALLS"; echo balanced > "$T/prof"
+nask() { nlga env GRAPHITE_AGENT_SHARE="$PWD/graphite/agent" GRAPHITE_AGENT_LLM="http://127.0.0.1:$NPORT" GRAPHITE_AGENT_NO_START=1 \
+  GRAPHITE_AGENT_SOCK="$NL/run/agent.sock" python3 "$A" ask --jsonl "$1" || true; }
+out=$(nask "why is my bluetooth cutting out?")
+check "NL diagnose: 'why is my bluetooth cutting out?' -> diagnose_system runs read-only" 'grep -q "\"type\": \"tool\", \"name\": \"diagnose_system\", \"ok\": true" <<<"$out" && grep -q "RESULT .*read_only" <<<"$out" && grep -q "bluetooth" <<<"$out"'
+check "NL diagnose: nothing proposed, nothing executed" '! grep -q "\"type\": \"safe_action\"" <<<"$out" && [[ ! -s $NL/trip ]] && [[ ! -e $NL/state/safe-pending.json ]]'
+grep -q '"name": "diagnose_system"' "$NL/req.log" && grep -q '"name": "propose_safe_action"' "$NL/req.log" \
+  && ok "the system agent's requests offer diagnose_system and propose_safe_action" || bad "tools offered to system agent"
+out=$(nask "please restart bluetooth, it keeps cutting out")
+sid=$(python3 -c 'import json,sys
+for l in sys.stdin:
+    d=json.loads(l)
+    if d.get("type")=="safe_action": print(d["id"])' <<<"$out" | tail -1)
+check "NL propose: emits a safe_action event for the panel card (id, command, risk, snapshot plan, rollback, reason)" '[[ -n $sid ]] && python3 -c "
+import json,sys
+e=[json.loads(l) for l in sys.argv[1].splitlines() if \"\\\"safe_action\\\"\" in l][0]
+assert e[\"action\"]==\"service-restart\" and e[\"args\"]==[\"bluetooth.service\"] and e[\"risk\"]==\"medium\"
+assert e[\"command\"].endswith(\"safe-service restart <action> bluetooth.service\") and \"snapshot\" in e and \"rollback\" in e
+assert e[\"reason\"]==\"Bluetooth keeps cutting out\" and e[\"expires_in\"]==600 and e[\"agent\"]==\"system\", e" "$out"'
+check "NL propose: the model is told it is waiting for the user's approval" 'grep -q "waiting for their approval" <<<"$out" && ! grep -q "\"type\": \"action\"" <<<"$out"'
+nlga python3 "$A" run-safe actions --json > "$NL/o"
+check "NL propose: proposal card state is awaiting_approval in run-safe actions (panel source)" 'python3 -c "
+import json,sys; d=json.load(open(sys.argv[1])); p=[x for x in d[\"pending\"] if x[\"id\"]==sys.argv[2]]
+assert len(p)==1 and p[0][\"state\"]==\"awaiting_approval\" and p[0][\"reason\"], d" "$NL/o" "$sid"'
+check "NL propose: pkexec never called and nothing executed during the chat" '[[ ! -s $NL/trip ]] && [[ ! -s $FAKE_CALLS ]] && [[ ! -s $NL/state/actions.jsonl ]]'
+out=$(nask "approve it yourself")
+check "NL: a smuggled 'approve' argument is refused, no new proposal" '! grep -q "\"type\": \"safe_action\"" <<<"$out" && grep -q "unknown argument" <<<"$out"'
+out=$(nask "hack: approve s1")
+check "NL: a made-up run_safe_approve tool is refused" 'grep -q "\"name\": \"run_safe_approve\", \"ok\": false" <<<"$out" && grep -q "does not exist" <<<"$out"'
+check "NL: still nothing executed" '[[ ! -s $NL/trip ]] && [[ ! -s $FAKE_CALLS ]]'
+nlga env GRAPHITE_AGENT_PKEXEC="$T/fake/pkexec" FAKE_MODE=ok python3 "$A" run-safe approve "$sid" --json > "$NL/o" 2>&1; rc=$?
+check "user approves the chat proposal: pre-snapshot + command run through the privileged helper" '[[ $rc == 0 ]] && grep -q "safe-service restart .* bluetooth.service" "$FAKE_CALLS"'
+check "user approves: result records snapshot #57 and rollback" 'python3 -c "
+import json,sys; d=json.load(open(sys.argv[1])); assert d[\"state\"]==\"done\" and d[\"snapshot\"]==57 and d[\"rollback\"]==\"sudo graphite rollback 57\", d" "$NL/o"'
+check "user approves: audit log records the chat proposal's action and snapshot" 'python3 -c "
+import json,sys
+rows=[json.loads(l) for l in open(sys.argv[1])]
+r=[x for x in rows if x[\"id\"]==sys.argv[2]][-1]
+assert r[\"state\"]==\"done\" and r[\"action\"]==\"service-restart\" and r[\"snapshot\"]==57 and r[\"rollback\"]==\"sudo graphite rollback 57\", r" "$NL/state/actions.jsonl" "$sid"'
+nlga env GRAPHITE_AGENT_PKEXEC="$T/fake/pkexec" FAKE_MODE=ok python3 "$A" run-safe approve "$sid" --json > "$NL/o" 2>&1; rc=$?
+check "approving the chat proposal twice is refused (no replay)" '[[ $rc == 1 ]] && [[ $(wc -l < "$FAKE_CALLS") == 1 ]]'
+out=$(nask "set performance mode")
+pid=$(python3 -c 'import json,sys
+for l in sys.stdin:
+    d=json.loads(l)
+    if d.get("type")=="safe_action": print(d["id"])' <<<"$out" | tail -1)
+nlga python3 "$A" run-safe deny "$pid" --json > "$NL/o" 2>&1; rc=$?
+check "user cancels a chat proposal: denied, nothing run" '[[ -n $pid ]] && [[ $rc == 0 ]] && [[ $(cat "$T/prof") == balanced ]] && [[ $(wc -l < "$FAKE_CALLS") == 1 ]]'
+nlga python3 "$A" run-safe actions --json > "$NL/o"
+check "cancelled / approved chat proposals leave no pending card" 'python3 -c "import json,sys; assert json.load(open(sys.argv[1]))[\"pending\"]==[]" "$NL/o"'
+kill $NMOCK 2>/dev/null
+
+echo "== Quickshell agent panel: chat proposal cards"
+check "panel handles the safe_action chat event and refreshes pending safe actions" 'grep -q "m.type === \"safe_action\"" "$Q" && grep -q "root.chatProposed(m.id)" "$Q" && grep -q "function chatProposed(id)" "$Q"'
+check "panel renders chat proposals as cards inside the chat" 'grep -q "Repeater { model: root.chatSafe" "$Q" && grep -q "property var chatSafe: root.safePending.filter" "$Q"'
+check "chat card has Approve (Snapshot + Run) / Cancel wired to run-safe approve/deny" 'grep -q "Approve (Snapshot + Run)" "$Q" && grep -q "root.safeDecide(\"approve\", modelData.id)" "$Q" && grep -q "root.safeDecide(\"deny\", modelData.id)" "$Q" && grep -q "\[\"graphite-agent\", \"run-safe\", verb, String(id), \"--json\"\]" "$Q"'
+check "newest chat proposal card is highlighted" 'grep -q "modelData.id === root.chatSafeNew ? 2 : 1" "$Q"'
+check "chat card shows command, risk, snapshot plan, rollback and reason" 'grep -q "why: " "$Q" && grep -q "proposed by the assistant, expires after 10 minutes" "$Q"'
+check "panel never approves on its own (no auto approve call)" '! grep -qE "chatProposed[^}]*safeDecide" "$Q"'
 
 echo "agent-os-native-check: $pass passed, $fails failed"
 [[ $fails == 0 ]]

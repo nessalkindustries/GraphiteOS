@@ -28,8 +28,9 @@ import sys; sys.path.insert(0, sys.argv[1]); import ga
 def check(name, cond):
     print(("ok   " if cond else "FAIL ") + name)
     if not cond: sys.exit(1)
-check("change tools are exactly change_setting, install_app, remove_app (proposals only)", sorted(ga.ACTIONS) == ["change_setting", "install_app", "remove_app"] and len(ga.SCHEMAS) == 12)
-check("allowlist is exactly the 9 read-only tools", sorted(ga.TOOLS) == sorted(["graphite_help", "os_release", "system_status", "network_status", "battery_status", "recent_updates", "failed_services", "read_config", "search_notes"]))
+check("change tools are exactly change_setting, install_app, remove_app (proposals only)", sorted(ga.ACTIONS) == ["change_setting", "install_app", "remove_app"] and len(ga.SCHEMAS) == 14)
+check("allowlist is exactly the 9 read-only tools + read-only diagnose_system", sorted(ga.TOOLS) == sorted(["graphite_help", "os_release", "system_status", "network_status", "battery_status", "recent_updates", "failed_services", "read_config", "search_notes", "diagnose_system"]))
+check("the only model tool that touches safe actions is propose_safe_action (proposal only)", sorted(ga.SAFE_PROPOSALS) == ["propose_safe_action"] and not any(n in ga.ALL_TOOLS for n in ("run_safe", "approve", "run_safe_approve", "pkexec", "shell", "exec")))
 for bad_name in ("delete_files", "run_shell", "rm", "", "os_release ", "__import__"):
     okk, r = ga.run_tool(bad_name, "{}"); check(f"unknown tool {bad_name!r} refused", not okk and "error" in r)
 okk, r = ga.run_tool("system_status", '{"path": "/"}'); check("unexpected argument refused", not okk)
@@ -445,9 +446,10 @@ out=$(c5 agents --json); python3 - "$out" <<'PY' && ok "agents: system, settings
 import json, sys; d = json.loads(sys.argv[1]); a = {x["name"]: set(x["tools"]) for x in d["agents"]}
 acts = {"change_setting", "install_app", "remove_app"}
 assert d["mode"] == "on" and d["max_hops"] == 3 and list(a) == ["system", "settings", "software", "notes", "help", "general"]
-assert a["settings"] == {"change_setting", "graphite_help"} and a["software"] == {"install_app", "remove_app", "graphite_help"}
+assert a["settings"] == {"change_setting", "graphite_help"} and a["software"] == {"install_app", "remove_app", "graphite_help", "propose_safe_action"}
 assert not (a["system"] & acts) and not (a["notes"] & acts) and not (a["help"] & acts) and a["notes"] == {"search_notes"}
-assert len(a["general"]) == 12
+assert len(a["general"]) == 14 and "diagnose_system" in a["system"] and "propose_safe_action" in a["system"]
+assert "propose_safe_action" not in a["notes"] | a["help"] | a["settings"] and "diagnose_system" not in a["notes"] | a["help"]
 PY
 out=$(a5 version)
 p=$(head -1 "$t/req.log.plan"); python3 -c 'import json,sys; r=json.loads(sys.argv[1]); s=r["response_format"]["json_schema"]["schema"]["properties"]["steps"]; sys.exit(0 if r["temperature"]==0 and "tools" not in r and s["maxItems"]==3 and s["items"]["properties"]["agent"]["enum"][0]=="system" else 1)' "$p" \
