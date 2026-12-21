@@ -1,0 +1,788 @@
+#!/usr/bin/env python3
+"""graphite-backup: built-in encrypted, deduplicated backups for GraphiteOS (restic).
+
+  status [--json]                    configured state, target, schedule, last backup, restic present
+  configure --type local|sftp|s3 --target URI [--password-file F | --password-stdin]
+            [--s3-key-id-stdin] [--s3-secret-stdin] [--include DIR ...] [--exclude PATTERN ...]
+            [--keep-daily N] [--keep-weekly N] [--keep-monthly N] [--allow-same-filesystem] [--json]
+  init [--dry-run] [--json]          create the encrypted repository
+  run [--dry-run] [--json]           back up the home folder, then apply retention (forget --prune)
+  snapshots [--json]                 list snapshots in the repository
+  restore --snapshot ID|latest --target DIR [--dry-run] [--json]
+  verify [--dry-run] [--json]        restic check --read-data-subset=5%
+  schedule enable|disable|status [--json]   the daily graphite-backup.timer (systemd --user)
+
+Files (both 0600):
+  ~/.config/graphite/backup.json     non-secret settings (type, target, includes, excludes, retention)
+  ~/.config/graphite/backup.env      RESTIC_PASSWORD and optional AWS_ACCESS_KEY_ID / AWS_SECRET_ACCESS_KEY
+State: ~/.local/state/graphite/backup-last.json (last run time, result, snapshot id)
+
+Secrets are never printed, logged or returned: they are read from a file or stdin (never argv),
+stored only in backup.env, passed to restic only through its environment, and scrubbed from every
+message restic or this tool prints. Every external command is run as an argument list, never a shell.
+Test hooks: GRAPHITE_BACKUP_RESTIC, GRAPHITE_BACKUP_SYSTEMCTL.
+"""
+import argparse
+import datetime
+import json
+import os
+import re
+import shutil
+import stat
+import subprocess
+import sys
+import tempfile
+
+VERSION = 1
+DEFAULT_EXCLUDES = [".cache", "node_modules", ".local/share/Trash", ".local/share/Steam/steamapps",
+                    "*.tmp", "target", "build"]
+DEFAULT_KEEP = {"daily": 7, "weekly": 4, "monthly": 6}
+META = set(";&|$<>(){}[]!*?\"'" + chr(96) + " \t\r\n")
+SECRET_KEYS = ("RESTIC_PASSWORD", "AWS_ACCESS_KEY_ID", "AWS_SECRET_ACCESS_KEY")
+
+_secrets = []          # values to scrub from any output
+
+
+class BackupError(Exception):
+    def __init__(self, msg, code=1):
+        super().__init__(msg)
+        self.code = code
+
+
+def scrub(text):
+    text = "" if text is None else str(text)
+    for s in sorted((s for s in _secrets if s), key=len, reverse=True):
+        text = text.replace(s, "********")
+    return text
+
+
+def xdg(var, default):
+    v = os.environ.get(var)
+    if v and os.path.isabs(v):
+        return v
+    return os.path.join(os.path.expanduser("~"), default)
+
+
+def config_path():
+    return os.path.join(xdg("XDG_CONFIG_HOME", ".config"), "graphite", "backup.json")
+
+
+def env_path():
+    return os.path.join(xdg("XDG_CONFIG_HOME", ".config"), "graphite", "backup.env")
+
+
+def state_path():
+    return os.path.join(xdg("XDG_STATE_HOME", ".local/state"), "graphite", "backup-last.json")
+
+
+def restic_bin():
+    return os.environ.get("GRAPHITE_BACKUP_RESTIC") or shutil.which("restic")
+
+
+def systemctl_bin():
+    return os.environ.get("GRAPHITE_BACKUP_SYSTEMCTL") or shutil.which("systemctl")
+
+
+# ------------------------------------------------------------------ files
+def write_private(path, data):
+    """Atomically write a 0600 file (directory 0700)."""
+    d = os.path.dirname(path)
+    os.makedirs(d, mode=0o700, exist_ok=True)
+    fd, tmp = tempfile.mkstemp(prefix=".graphite-backup-", dir=d)
+    try:
+        os.fchmod(fd, 0o600)
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            f.write(data)
+        os.replace(tmp, path)
+        os.chmod(path, 0o600)
+    except BaseException:
+        try:
+            os.unlink(tmp)
+        except OSError:
+            pass
+        raise
+
+
+def load_config():
+    p = config_path()
+    if not os.path.isfile(p):
+        return None
+    try:
+        with open(p, encoding="utf-8") as f:
+            c = json.load(f)
+        if not isinstance(c, dict) or c.get("type") not in ("local", "sftp", "s3") or not isinstance(c.get("target"), str):
+            raise ValueError
+        return c
+    except (OSError, ValueError):
+        raise BackupError("the backup configuration is unreadable or invalid; run 'graphite backup configure' again")
+
+
+def load_env_file():
+    out = {}
+    p = env_path()
+    if not os.path.isfile(p):
+        return out
+    try:
+        with open(p, encoding="utf-8") as f:
+            for line in f:
+                line = line.rstrip("\n")
+                if not line or line.startswith("#") or "=" not in line:
+                    continue
+                k, _, v = line.partition("=")
+                k = k.strip()
+                if k in SECRET_KEYS:
+                    if len(v) >= 2 and v[0] == '"' and v[-1] == '"':
+                        v = v[1:-1].replace('\\"', '"').replace("\\\\", "\\")
+                    out[k] = v
+                    _secrets.append(v)
+    except OSError:
+        raise BackupError("the backup secrets file is unreadable")
+    return out
+
+
+def dump_env_file(vals):
+    lines = ["# Graphite encrypted backups: secrets for restic. Keep this file private (0600)."]
+    for k in SECRET_KEYS:
+        if vals.get(k):
+            v = vals[k].replace("\\", "\\\\").replace('"', '\\"')
+            lines.append(k + '="' + v + '"')
+    return "\n".join(lines) + "\n"
+
+
+def load_state():
+    try:
+        with open(state_path(), encoding="utf-8") as f:
+            s = json.load(f)
+        return s if isinstance(s, dict) else None
+    except (OSError, ValueError):
+        return None
+
+
+def save_state(d):
+    try:
+        write_private(state_path(), json.dumps(d, indent=2) + "\n")
+    except OSError:
+        pass
+
+
+# ------------------------------------------------------------------ validation
+def bad(msg):
+    raise BackupError(msg, 2)
+
+
+def has_meta(s):
+    return any(ch in META or ord(ch) < 32 or ord(ch) == 127 for ch in s)
+
+
+def check_arg(name, s):
+    if s is None or s == "":
+        bad(name + " is empty")
+    if s.startswith("-"):
+        bad(name + " must not start with '-'")
+    if any(ord(ch) < 32 or ord(ch) == 127 for ch in s):
+        bad(name + " contains control characters")
+    return s
+
+
+def check_abs_path(name, p, allow_missing=False):
+    check_arg(name, p)
+    if not p.startswith("/"):
+        bad(name + " must be an absolute path")
+    if has_meta(p):
+        bad(name + " contains spaces or shell characters")
+    parts = p.split("/")
+    if ".." in parts or "." in parts[1:]:
+        bad(name + " must not contain '.' or '..'")
+    if os.path.islink(p) and not allow_missing:
+        bad(name + " must not be a symbolic link")
+    return os.path.normpath(p)
+
+
+HOST = r"[A-Za-z0-9](?:[A-Za-z0-9.-]{0,251}[A-Za-z0-9])?"
+USER = r"[A-Za-z0-9_][A-Za-z0-9._-]{0,63}"
+RPATH = r"/[A-Za-z0-9._~+/-]*"
+
+
+def validate_target(kind, t):
+    check_arg("--target", t)
+    if kind == "local":
+        return check_abs_path("--target", t, allow_missing=True)
+    if has_meta(t):
+        bad("--target contains spaces or shell characters")
+    if ".." in t.split("/"):
+        bad("--target must not contain '..'")
+    if kind == "sftp":
+        m = re.fullmatch("sftp:(" + USER + ")@(" + HOST + ")(?::([0-9]{1,5}))?:(" + RPATH + ")", t)
+        if not m:
+            bad("invalid SFTP target: use sftp:user@host:/path (letters, digits, '.', '_', '-', '/')")
+        if m.group(3) and not (1 <= int(m.group(3)) <= 65535):
+            bad("invalid SFTP port")
+        return t
+    if kind == "s3":
+        if "@" in t:
+            bad("invalid S3 target: do not put credentials in the URL")
+        m = re.fullmatch("s3:https://(" + HOST + ")(?::([0-9]{1,5}))?(/[A-Za-z0-9._~+/-]*)?", t)
+        if not m:
+            bad("invalid S3 target: use s3:https://endpoint/bucket[/path]")
+        if m.group(2) and not (1 <= int(m.group(2)) <= 65535):
+            bad("invalid S3 port")
+        if not m.group(3) or m.group(3).strip("/") == "":
+            bad("the S3 target needs a bucket: s3:https://endpoint/bucket[/path]")
+        return t
+    bad("--type must be local, sftp or s3")
+
+
+def mask_target(kind, t):
+    if not t:
+        return ""
+    if kind == "sftp":
+        m = re.fullmatch("sftp:(" + USER + ")@(" + HOST + ")(?::([0-9]{1,5}))?:(" + RPATH + ")", t)
+        if m:
+            return "sftp:" + m.group(1)[0] + "***@" + m.group(2) + (":" + m.group(3) if m.group(3) else "") + ":" + m.group(4)
+    if kind == "s3":
+        m = re.fullmatch("s3:https://(" + HOST + ")(?::([0-9]{1,5}))?(/[A-Za-z0-9._~+/-]*)?", t)
+        if m:
+            parts = [x for x in (m.group(3) or "").split("/") if x]
+            bucket = parts[0] if parts else ""
+            mb = (bucket[:2] + "***") if bucket else ""
+            return "s3:https://" + m.group(1) + "/" + mb + ("/..." if len(parts) > 1 else "")
+    if kind == "local":
+        home = os.path.expanduser("~")
+        return "~" + t[len(home):] if t == home or t.startswith(home + "/") else t
+    return "(invalid target)"
+
+
+def check_pattern(name, p):
+    check_arg(name, p)
+    if any(ch in p for ch in ";&|$<>\r\n" + chr(96)) or ".." in p.split("/"):
+        bad(name + " contains shell characters or '..'")
+    return p
+
+
+def check_keep(name, v):
+    if not re.fullmatch(r"[0-9]{1,4}", str(v)) or int(v) <= 0:
+        bad(name + " must be a positive whole number")
+    return int(v)
+
+
+def check_secret(name, v):
+    if v == "":
+        bad(name + " is empty")
+    if "\n" in v or "\r" in v or "\0" in v:
+        bad(name + " must be a single line")
+    if len(v) > 1024:
+        bad(name + " is too long")
+    _secrets.append(v)
+    return v
+
+
+def read_stdin_line(name):
+    data = sys.stdin.readline()
+    return check_secret(name, data.rstrip("\r\n"))
+
+
+def check_snapshot(s):
+    check_arg("--snapshot", s)
+    if s != "latest" and not re.fullmatch(r"[0-9a-f]{8,64}", s):
+        bad("--snapshot must be 'latest' or a snapshot id (8 to 64 hex characters)")
+    return s
+
+
+def same_filesystem(path):
+    try:
+        return os.stat(path).st_dev == os.stat("/").st_dev
+    except OSError:
+        return False
+
+
+def local_preflight(cfg):
+    t = cfg["target"]
+    if not os.path.isdir(t):
+        raise BackupError("the backup folder " + t + " does not exist (is the USB drive or disk connected and mounted?)")
+    if not os.access(t, os.W_OK | os.X_OK):
+        raise BackupError("the backup folder " + t + " is not writable")
+    if same_filesystem(t) and not cfg.get("allow_same_filesystem"):
+        raise BackupError("the backup folder " + t + " is on the same disk as the system (/); a disk failure would lose both. "
+                          "Use an external drive, or allow it with --allow-same-filesystem")
+
+
+# ------------------------------------------------------------------ running restic
+def child_env(secrets):
+    env = {k: v for k, v in os.environ.items()
+           if k not in SECRET_KEYS and k not in ("RESTIC_PASSWORD_FILE", "RESTIC_PASSWORD_COMMAND")}
+    for k in SECRET_KEYS:
+        if secrets.get(k):
+            env[k] = secrets[k]
+    return env
+
+
+def run_restic(cfg, secrets, args, timeout=None):
+    rb = restic_bin()
+    if not rb:
+        raise BackupError("restic is not installed (package: restic)")
+    cmd = [rb, "-r", cfg["target"]] + args
+    try:
+        p = subprocess.run(cmd, env=child_env(secrets), stdin=subprocess.DEVNULL, capture_output=True,
+                           text=True, errors="replace", timeout=timeout, shell=False)
+    except subprocess.TimeoutExpired:
+        raise BackupError("restic timed out")
+    except OSError as e:
+        raise BackupError("could not start restic: " + str(e.strerror))
+    return p.returncode, scrub(p.stdout), scrub(p.stderr)
+
+
+def preview(cfg, args):
+    return "restic -r " + mask_target(cfg["type"], cfg["target"]) + " " + " ".join(args)
+
+
+def require_configured():
+    cfg = load_config()
+    if not cfg:
+        raise BackupError("backups are not configured yet; run 'graphite backup configure' (or Settings > Backups)")
+    secrets = load_env_file()
+    if not secrets.get("RESTIC_PASSWORD"):
+        raise BackupError("no backup password is stored; run 'graphite backup configure' again")
+    if cfg["type"] == "s3" and not (secrets.get("AWS_ACCESS_KEY_ID") and secrets.get("AWS_SECRET_ACCESS_KEY")):
+        raise BackupError("no S3 / R2 access keys are stored; run 'graphite backup configure' again")
+    return cfg, secrets
+
+
+def keep_args(cfg):
+    k = dict(DEFAULT_KEEP)
+    k.update({x: int(y) for x, y in (cfg.get("keep") or {}).items() if x in DEFAULT_KEEP and str(y).isdigit() and int(y) > 0})
+    return ["--keep-daily", str(k["daily"]), "--keep-weekly", str(k["weekly"]), "--keep-monthly", str(k["monthly"])]
+
+
+def now_iso():
+    return datetime.datetime.now().astimezone().isoformat(timespec="seconds")
+
+
+def last_line(s):
+    lines = [l.strip() for l in (s or "").splitlines() if l.strip()]
+    return scrub(lines[-1])[:300] if lines else ""
+
+
+def emit(a, d, human=None):
+    d = json.loads(scrub(json.dumps(d)))
+    if getattr(a, "json", False):
+        print(json.dumps(d))
+    else:
+        print(human or d.get("message", ""))
+        for c in d.get("commands", []) or ([d["command"]] if d.get("command") else []):
+            print("  " + c)
+        for w in d.get("warnings", []) or []:
+            print("warning: " + w)
+    return 0
+
+
+# ------------------------------------------------------------------ schedule
+TIMER = "graphite-backup.timer"
+
+
+def systemctl(args, timeout=15):
+    sc = systemctl_bin()
+    if not sc:
+        return 127, "", "systemctl not found"
+    try:
+        p = subprocess.run([sc, "--user"] + args, stdin=subprocess.DEVNULL, capture_output=True, text=True,
+                           errors="replace", timeout=timeout, shell=False)
+    except (OSError, subprocess.TimeoutExpired):
+        return 1, "", "systemctl failed"
+    return p.returncode, p.stdout, p.stderr
+
+
+def schedule_info():
+    rc, out, _ = systemctl(["is-enabled", TIMER])
+    enabled_state = out.strip() or ("unknown" if rc == 127 else "disabled")
+    info = {"enabled": enabled_state == "enabled", "state": enabled_state, "next": None, "last_trigger": None}
+    rc, out, _ = systemctl(["list-timers", "--all", "--output=json", TIMER])
+    try:
+        rows = json.loads(out)
+        for r in rows if isinstance(rows, list) else []:
+            if isinstance(r, dict) and r.get("unit") == TIMER:
+                for key, src in (("next", "next"), ("last_trigger", "last")):
+                    v = r.get(src)
+                    if isinstance(v, int) and v > 0:
+                        info[key] = datetime.datetime.fromtimestamp(v / 1e6).astimezone().isoformat(timespec="seconds")
+    except (ValueError, TypeError, AttributeError):
+        pass
+    return info
+
+
+# ------------------------------------------------------------------ commands
+def cmd_status(a):
+    cfg = None
+    err = None
+    try:
+        cfg = load_config()
+    except BackupError as e:
+        err = str(e)
+    secrets = {}
+    try:
+        secrets = load_env_file()
+    except BackupError:
+        pass
+    st = load_state()
+    d = {
+        "ok": True,
+        "configured": bool(cfg) and bool(secrets.get("RESTIC_PASSWORD")),
+        "type": cfg.get("type") if cfg else None,
+        "target": mask_target(cfg.get("type"), cfg.get("target")) if cfg else None,
+        "password_set": bool(secrets.get("RESTIC_PASSWORD")),
+        "s3_keys_set": bool(secrets.get("AWS_ACCESS_KEY_ID") and secrets.get("AWS_SECRET_ACCESS_KEY")),
+        "includes": (cfg.get("includes") if cfg else None) or [os.path.expanduser("~")],
+        "excludes": (cfg.get("excludes") if cfg else None) or [],
+        "default_excludes": DEFAULT_EXCLUDES,
+        "keep": {**DEFAULT_KEEP, **((cfg.get("keep") or {}) if cfg else {})},
+        "schedule": schedule_info(),
+        "last": st,
+        "restic_installed": bool(restic_bin()),
+    }
+    if cfg and cfg.get("type") == "local":
+        d["target_available"] = os.path.isdir(cfg["target"])
+        d["same_filesystem"] = same_filesystem(cfg["target"])
+    if err:
+        d["warning"] = err
+    if a.json:
+        print(scrub(json.dumps(d)))
+    else:
+        print("configured:       " + ("yes" if d["configured"] else "no"))
+        if cfg:
+            print("target:           " + str(d["type"]) + "  " + str(d["target"]))
+        print("restic installed: " + ("yes" if d["restic_installed"] else "no"))
+        s = d["schedule"]
+        print("daily schedule:   " + s["state"] + (" (next " + s["next"] + ")" if s.get("next") else ""))
+        if st:
+            print("last backup:      " + str(st.get("result", "?")) + "  " + str(st.get("time", "")) +
+                  ("  " + str(st.get("message")) if st.get("message") else ""))
+        else:
+            print("last backup:      never")
+        if err:
+            print("warning:          " + err)
+    return 0
+
+
+def cmd_configure(a):
+    kind = a.type
+    target = validate_target(kind, a.target)
+    warnings = []
+    old = None
+    try:
+        old = load_config()
+    except BackupError:
+        old = None
+    old_secrets = {}
+    try:
+        old_secrets = load_env_file()
+    except BackupError:
+        pass
+
+    if a.password_file and a.password_stdin:
+        bad("use either --password-file or --password-stdin")
+    pw = None
+    if a.password_file:
+        if not a.password_file.startswith("/"):
+            bad("--password-file must be an absolute path")
+        pf = check_abs_path("--password-file", a.password_file, allow_missing=True)
+        try:
+            stt = os.stat(pf)
+            if not stat.S_ISREG(stt.st_mode):
+                bad("--password-file is not a regular file")
+            if stt.st_mode & 0o077:
+                warnings.append("the password file is readable by other users; consider chmod 600")
+            with open(pf, encoding="utf-8") as f:
+                pw = f.readline()
+        except OSError:
+            bad("could not read --password-file")
+        pw = check_secret("the password", pw.rstrip("\r\n"))
+    elif a.password_stdin:
+        pw = read_stdin_line("the password")
+    elif old_secrets.get("RESTIC_PASSWORD") and old and old.get("target") == target:
+        pw = old_secrets["RESTIC_PASSWORD"]
+    else:
+        bad("a backup password is required: --password-file FILE or --password-stdin")
+    if len(pw) < 8:
+        bad("the backup password must be at least 8 characters")
+
+    secrets = {"RESTIC_PASSWORD": pw}
+    if kind == "s3":
+        kid = read_stdin_line("the S3 access key id") if a.s3_key_id_stdin else os.environ.get("AWS_ACCESS_KEY_ID")
+        sec = read_stdin_line("the S3 secret access key") if a.s3_secret_stdin else os.environ.get("AWS_SECRET_ACCESS_KEY")
+        if not kid and old and old.get("target") == target:
+            kid = old_secrets.get("AWS_ACCESS_KEY_ID")
+        if not sec and old and old.get("target") == target:
+            sec = old_secrets.get("AWS_SECRET_ACCESS_KEY")
+        if not kid or not sec:
+            bad("S3 / R2 needs AWS_ACCESS_KEY_ID and AWS_SECRET_ACCESS_KEY (environment, or --s3-key-id-stdin / --s3-secret-stdin)")
+        secrets["AWS_ACCESS_KEY_ID"] = check_secret("the S3 access key id", kid)
+        secrets["AWS_SECRET_ACCESS_KEY"] = check_secret("the S3 secret access key", sec)
+        for v in (kid, sec):
+            if has_meta(v):
+                bad("S3 keys must not contain spaces or shell characters")
+
+    includes = [check_abs_path("--include", p) for p in (a.include or [])] or [os.path.expanduser("~")]
+    for p in includes:
+        if not os.path.isdir(p):
+            bad("--include folder does not exist: " + p)
+    excludes = [check_pattern("--exclude", p) for p in (a.exclude or [])]
+    keep = {}
+    for k in ("daily", "weekly", "monthly"):
+        v = getattr(a, "keep_" + k)
+        keep[k] = check_keep("--keep-" + k, v) if v is not None else ((old or {}).get("keep") or {}).get(k, DEFAULT_KEEP[k])
+
+    if kind == "local":
+        if not os.path.isdir(target):
+            bad("the backup folder " + target + " does not exist (connect and mount the USB drive or disk first)")
+        if not os.access(target, os.W_OK | os.X_OK):
+            bad("the backup folder " + target + " is not writable")
+        if same_filesystem(target):
+            if not a.allow_same_filesystem:
+                warnings.append(target + " is on the same disk as the system (/); a disk failure would lose both. "
+                                "Scheduled and manual backups will refuse it unless you allow it (--allow-same-filesystem).")
+            else:
+                warnings.append(target + " is on the same disk as the system (/); allowed explicitly.")
+
+    cfg = {"version": VERSION, "type": kind, "target": target, "includes": includes, "excludes": excludes,
+           "keep": keep, "allow_same_filesystem": bool(a.allow_same_filesystem) if kind == "local" else False,
+           "updated": now_iso()}
+    write_private(env_path(), dump_env_file(secrets))
+    write_private(config_path(), json.dumps(cfg, indent=2) + "\n")
+    res = {"ok": True, "type": kind, "target": mask_target(kind, target), "keep": keep,
+           "message": "Backup target saved", "warnings": warnings}
+    if a.json:
+        print(scrub(json.dumps(res)))
+    else:
+        print("Backup target saved: " + kind + "  " + res["target"])
+        for w in warnings:
+            print("warning: " + w)
+        print("Next: graphite backup init   (creates the encrypted repository), then: graphite backup run")
+    return 0
+
+
+def cmd_init(a):
+    cfg, secrets = require_configured()
+    if cfg["type"] == "local":
+        local_preflight(cfg)
+    args = ["init"]
+    if a.dry_run:
+        return emit(a, {"ok": True, "dry_run": True, "command": preview(cfg, args),
+                        "message": "Would create the encrypted repository"})
+    rc, out, err = run_restic(cfg, secrets, args, timeout=300)
+    if rc == 0:
+        return emit(a, {"ok": True, "message": "Encrypted backup repository created"})
+    low = (err + out).lower()
+    if "already" in low and ("initial" in low or "config" in low):
+        return emit(a, {"ok": True, "message": "The encrypted backup repository already exists"})
+    raise BackupError("restic init failed" + (": " + last_line(err) if err.strip() else ""))
+
+
+def cmd_run(a):
+    cfg, secrets = require_configured()
+    started = now_iso()
+    try:
+        if cfg["type"] == "local":
+            local_preflight(cfg)
+        includes = cfg.get("includes") or [os.path.expanduser("~")]
+        bargs = ["backup", "--json"]
+        for pat in DEFAULT_EXCLUDES + list(cfg.get("excludes") or []):
+            bargs += ["--exclude", pat]
+        if a.dry_run:
+            bargs.append("--dry-run")
+        bargs += ["--"] + includes
+        fargs = ["forget", "--prune"] + keep_args(cfg) + ["--group-by", "host,paths"]
+        if a.dry_run:
+            rc, out, err = run_restic(cfg, secrets, bargs)
+            if rc != 0:
+                raise BackupError("restic backup --dry-run failed" + (": " + last_line(err) if err.strip() else ""))
+            return emit(a, {"ok": True, "dry_run": True,
+                            "commands": [preview(cfg, bargs), preview(cfg, fargs + ["--dry-run"])],
+                            "message": "Dry run finished; nothing was written"})
+        rc, out, err = run_restic(cfg, secrets, bargs)
+        if rc not in (0, 3):     # 3: some source files could not be read (partial snapshot)
+            raise BackupError("backup failed" + (": " + last_line(err) if err.strip() else ""))
+        snap = None
+        summary = {}
+        for line in out.splitlines():
+            try:
+                j = json.loads(line)
+            except ValueError:
+                continue
+            if isinstance(j, dict) and j.get("message_type") == "summary":
+                snap = j.get("snapshot_id")
+                summary = {k: j.get(k) for k in ("files_new", "files_changed", "data_added", "total_files_processed",
+                                                 "total_bytes_processed") if k in j}
+        warnings = []
+        if rc == 3:
+            warnings.append("some files could not be read and were skipped")
+        prc, _, perr = run_restic(cfg, secrets, fargs)
+        if prc != 0:
+            warnings.append("retention cleanup (forget --prune) failed" + (": " + last_line(perr) if perr.strip() else ""))
+        good_snap = snap if isinstance(snap, str) and re.fullmatch(r"[0-9a-f]{8,64}", snap) else None
+        st = load_state() or {}
+        st.update({"time": now_iso(), "started": started, "result": "ok" if not warnings else "warning",
+                   "snapshot": good_snap, "type": cfg["type"], "summary": summary, "message": "; ".join(warnings)})
+        save_state(st)
+        return emit(a, {"ok": True, "snapshot": good_snap, "summary": summary, "warnings": warnings,
+                        "message": "Backup finished" + (" (snapshot " + good_snap[:8] + ")" if good_snap else "")})
+    except BackupError as e:
+        if not a.dry_run:
+            st = load_state() or {}
+            st.update({"time": now_iso(), "started": started, "result": "failed", "type": cfg["type"],
+                       "message": scrub(str(e))[:300]})
+            save_state(st)
+        raise
+
+
+def cmd_snapshots(a):
+    cfg, secrets = require_configured()
+    rc, out, err = run_restic(cfg, secrets, ["snapshots", "--json"], timeout=300)
+    if rc != 0:
+        raise BackupError("could not list snapshots" + (": " + last_line(err) if err.strip() else ""))
+    try:
+        rows = json.loads(out) if out.strip() else []
+    except ValueError:
+        raise BackupError("restic returned an unreadable snapshot list")
+    snaps = []
+    for r in rows if isinstance(rows, list) else []:
+        if not isinstance(r, dict):
+            continue
+        sid = str(r.get("short_id") or r.get("id") or "")[:8]
+        if not re.fullmatch(r"[0-9a-f]{8}", sid):
+            continue
+        summ = r.get("summary") or {}
+        snaps.append({"id": sid, "time": str(r.get("time", ""))[:32], "hostname": str(r.get("hostname", ""))[:64],
+                      "paths": [str(p) for p in (r.get("paths") or [])][:16],
+                      "size": summ.get("total_bytes_processed") if isinstance(summ, dict) else None})
+    snaps.sort(key=lambda s: s["time"], reverse=True)
+    if a.json:
+        print(scrub(json.dumps({"ok": True, "snapshots": snaps})))
+    else:
+        if not snaps:
+            print("No snapshots yet.")
+        for s in snaps:
+            print(s["id"] + "  " + s["time"] + "  " + s["hostname"] + "  " + " ".join(s["paths"]))
+    return 0
+
+
+def cmd_restore(a):
+    snap = check_snapshot(a.snapshot)
+    target = check_abs_path("--target", a.target, allow_missing=True)
+    home = os.path.expanduser("~")
+    if target in ("/", "/boot", "/usr", "/etc", "/home", "/var", home):
+        bad("refusing to restore over " + target + "; choose an empty folder, e.g. " + home + "/restore-" +
+            str(datetime.date.today()))
+    if os.path.exists(target) and not os.path.isdir(target):
+        bad("--target exists and is not a folder")
+    cfg, secrets = require_configured()
+    args = ["restore", snap, "--target", target]
+    if a.dry_run:
+        args.append("--dry-run")
+    rc, out, err = run_restic(cfg, secrets, args)
+    if rc != 0:
+        raise BackupError("restore failed" + (": " + last_line(err) if err.strip() else ""))
+    return emit(a, {"ok": True, "snapshot": snap, "target": target, "dry_run": bool(a.dry_run),
+                    "message": ("Would restore" if a.dry_run else "Restored") + " snapshot " + snap + " to " + target})
+
+
+def cmd_verify(a):
+    cfg, secrets = require_configured()
+    args = ["check", "--read-data-subset=5%"]
+    if a.dry_run:
+        return emit(a, {"ok": True, "dry_run": True, "command": preview(cfg, args), "message": "Would verify the repository"})
+    rc, out, err = run_restic(cfg, secrets, args)
+    st = load_state() or {}
+    st["last_verify"] = {"time": now_iso(), "result": "ok" if rc == 0 else "failed"}
+    save_state(st)
+    if rc != 0:
+        raise BackupError("verification found problems" + (": " + last_line(err) if err.strip() else ""))
+    return emit(a, {"ok": True, "message": "Backup repository verified (structure + 5% of the data)"})
+
+
+def cmd_schedule(a):
+    act = a.action
+    if act in ("enable", "disable"):
+        if act == "enable":
+            require_configured()
+        rc, _, err = systemctl(["enable" if act == "enable" else "disable", "--now", TIMER])
+        if rc != 0:
+            raise BackupError("could not " + act + " the daily backup timer" + (": " + last_line(err) if err.strip() else ""))
+    info = schedule_info()
+    msg = {"enable": "Daily backups enabled", "disable": "Daily backups disabled"}.get(act) or \
+        ("Daily backups are on" if info["enabled"] else "Daily backups are off")
+    return emit(a, {"ok": True, "schedule": info, "message": msg + (" (next " + info["next"] + ")" if info.get("next") else "")})
+
+
+# ------------------------------------------------------------------ CLI
+class Parser(argparse.ArgumentParser):
+    def error(self, message):
+        raise BackupError(scrub(message), 2)
+
+
+def build_parser():
+    p = Parser(prog="graphite-backup", description="Encrypted, deduplicated backups (restic) for GraphiteOS")
+    sub = p.add_subparsers(dest="cmd", parser_class=Parser)
+
+    def common(sp):
+        sp.add_argument("--json", action="store_true")
+        return sp
+
+    common(sub.add_parser("status"))
+    c = common(sub.add_parser("configure"))
+    c.add_argument("--type", required=True, choices=["local", "sftp", "s3"])
+    c.add_argument("--target", required=True)
+    c.add_argument("--password-file")
+    c.add_argument("--password-stdin", action="store_true")
+    c.add_argument("--s3-key-id-stdin", action="store_true")
+    c.add_argument("--s3-secret-stdin", action="store_true")
+    c.add_argument("--include", action="append")
+    c.add_argument("--exclude", action="append")
+    c.add_argument("--keep-daily")
+    c.add_argument("--keep-weekly")
+    c.add_argument("--keep-monthly")
+    c.add_argument("--allow-same-filesystem", action="store_true")
+    for n in ("init", "run", "verify"):
+        s = common(sub.add_parser(n))
+        s.add_argument("--dry-run", action="store_true")
+    common(sub.add_parser("snapshots"))
+    r = common(sub.add_parser("restore"))
+    r.add_argument("--snapshot", required=True)
+    r.add_argument("--target", required=True)
+    r.add_argument("--dry-run", action="store_true")
+    s = common(sub.add_parser("schedule"))
+    s.add_argument("action", choices=["enable", "disable", "status"])
+    return p
+
+
+def main(argv):
+    want_json = "--json" in argv
+    p = build_parser()
+    try:
+        if not argv or argv[0] in ("-h", "--help", "help"):
+            print(__doc__.strip())
+            return 0
+        a = p.parse_args(argv)
+        if not a.cmd:
+            raise BackupError("no command given (see 'graphite-backup --help')", 2)
+        return {"status": cmd_status, "configure": cmd_configure, "init": cmd_init, "run": cmd_run,
+                "snapshots": cmd_snapshots, "restore": cmd_restore, "verify": cmd_verify,
+                "schedule": cmd_schedule}[a.cmd](a)
+    except BackupError as e:
+        msg = scrub(str(e))
+        if want_json:
+            print(json.dumps({"ok": False, "error": msg}))
+        else:
+            print("graphite-backup: " + msg, file=sys.stderr)
+        return e.code
+    except KeyboardInterrupt:
+        return 130
+    except Exception as e:  # never leak a traceback that might hold data; keep the type only
+        msg = "unexpected error (" + type(e).__name__ + ")"
+        if want_json:
+            print(json.dumps({"ok": False, "error": msg}))
+        else:
+            print("graphite-backup: " + msg, file=sys.stderr)
+        return 1
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

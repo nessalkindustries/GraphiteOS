@@ -28,6 +28,8 @@
 #   update-start                              open a terminal running: sudo graphite update
 #   rollback N --yes                          pkexec graphite rollback N (polkit password prompt)
 #   about                                     system information
+#   backups status|snapshots|run|verify|init|schedule A|restore SNAP DIR|configure ...
+#                                             encrypted backups (graphite-backup); secrets on stdin only
 #
 # Every command prints one JSON object: {"ok": true, ...} or {"ok": false, "error": "..."}.
 # Exit status: 0 ok, 1 action failed, 2 invalid input.
@@ -655,7 +657,85 @@ print(json.dumps({"ok": True, **d}))
 PY
 }
 
+# =============================================================================== backups
+# Encrypted backups (graphite-backup + restic). Secrets only ever travel over stdin.
+backup_bin() {
+  if [[ -n ${GRAPHITE_SETTINGS_BACKUP:-} ]]; then echo "$GRAPHITE_SETTINGS_BACKUP"
+  elif [[ -x $HERE/graphite-backup ]]; then echo "$HERE/graphite-backup"
+  else echo graphite-backup; fi
+}
+# pass a graphite-backup JSON reply through; keep the exit status
+backup_call() {
+  local out rc
+  out=$("$(backup_bin)" "$@" --json 2>/dev/null); rc=$?
+  if [[ -z $out ]] || ! python3 -c 'import json,sys; json.loads(sys.stdin.read())' <<<"$out" 2>/dev/null; then
+    j x false error s "The backup tool (graphite-backup) did not answer"; exit 1
+  fi
+  printf '%s\n' "$out"
+  exit "$rc"
+}
+backups() {
+  local sub=${1:-status}; shift || true
+  case $sub in
+    status) [[ $# -eq 0 ]] || bad "usage: backups status"; backup_call status ;;
+    snapshots) [[ $# -eq 0 ]] || bad "usage: backups snapshots"; backup_call snapshots ;;
+    run) [[ $# -eq 0 || ( $# -eq 1 && $1 == --dry-run ) ]] || bad "usage: backups run [--dry-run]"; backup_call run "$@" ;;
+    verify) [[ $# -eq 0 || ( $# -eq 1 && $1 == --dry-run ) ]] || bad "usage: backups verify [--dry-run]"; backup_call verify "$@" ;;
+    init) [[ $# -eq 0 || ( $# -eq 1 && $1 == --dry-run ) ]] || bad "usage: backups init [--dry-run]"; backup_call init "$@" ;;
+    schedule)
+      [[ $# -eq 1 ]] || bad "usage: backups schedule enable|disable|status"
+      [[ $1 == enable || $1 == disable || $1 == status ]] || bad "usage: backups schedule enable|disable|status"
+      backup_call schedule "$1" ;;
+    restore)
+      # backups restore SNAPSHOT DIR [--dry-run]
+      [[ $# -eq 2 || ( $# -eq 3 && $3 == --dry-run ) ]] || bad "usage: backups restore SNAPSHOT DIR [--dry-run]"
+      [[ $1 =~ ^(latest|[0-9a-f]{8,64})$ ]] || bad "invalid snapshot id"
+      [[ $2 == /* && $2 != *..* ]] || bad "the restore folder must be an absolute path without '..'"
+      backup_call restore --snapshot "$1" --target "$2" "${@:3}" ;;
+    configure)
+      # backups configure --type local|sftp|s3 --target URI [--allow-same-filesystem] [--keep-daily N ...]
+      # stdin: line 1 = backup password (empty = keep the stored one); for s3, if keys are given:
+      #        line 2 = access key id, line 3 = secret access key. Secrets are never taken from arguments.
+      local a pw="" kid="" sec="" type="" out rc args=() extra=() input="" lines=()
+      while (( $# )); do
+        a=$1
+        case $a in
+          --type|--target|--keep-daily|--keep-weekly|--keep-monthly)
+            [[ $# -ge 2 ]] || bad "$a needs a value"
+            args+=("$a" "$2"); [[ $a == --type ]] && type=$2; shift 2 ;;
+          --allow-same-filesystem) args+=("$a"); shift ;;
+          *password*|*secret*|*key*) bad "secrets are read from stdin, not from arguments" ;;
+          *) bad "unknown option for backups configure" ;;
+        esac
+      done
+      [[ $type == local || $type == sftp || $type == s3 ]] || bad "--type must be local, sftp or s3"
+      IFS= read -r pw || true
+      pw=${pw%$'\r'}
+      if [[ $type == s3 ]]; then
+        IFS= read -r kid || true; kid=${kid%$'\r'}
+        IFS= read -r sec || true; sec=${sec%$'\r'}
+      fi
+      [[ -n $pw ]] && extra+=(--password-stdin)
+      [[ $type == s3 && -n $kid ]] && extra+=(--s3-key-id-stdin)
+      [[ $type == s3 && -n $sec ]] && extra+=(--s3-secret-stdin)
+      lines=()
+      [[ -n $pw ]] && lines+=("$pw")
+      [[ $type == s3 && -n $kid ]] && lines+=("$kid")
+      [[ $type == s3 && -n $sec ]] && lines+=("$sec")
+      input=""; (( ${#lines[@]} )) && printf -v input '%s\n' "${lines[@]}"
+      out=$(printf '%s' "$input" | "$(backup_bin)" configure "${args[@]}" "${extra[@]}" --json 2>/dev/null); rc=$?
+      pw=""; kid=""; sec=""; input=""
+      if [[ -z $out ]] || ! python3 -c 'import json,sys; json.loads(sys.stdin.read())' <<<"$out" 2>/dev/null; then
+        j x false error s "The backup tool (graphite-backup) did not answer"; exit 1
+      fi
+      printf '%s\n' "$out"
+      exit "$rc" ;;
+    *) bad "unknown backups command: $sub" ;;
+  esac
+}
+
 # =============================================================================== dispatch
+
 cmd=${1:-help}; shift || true
 case $cmd in
   displays) displays ;;
@@ -682,6 +762,7 @@ case $cmd in
   update-start) update_start ;;
   rollback) rollback "$@" ;;
   about) about ;;
+  backups) backups "$@" ;;
   help|-h|--help) sed -n '2,30p' "$0" | sed 's/^# \{0,1\}//' ;;
   *) bad "unknown command: $cmd" ;;
 esac

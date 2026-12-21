@@ -1,6 +1,6 @@
 // Graphite Settings (desk-6 + milestone 3): a commercial-grade Settings app.
 // Pages: Appearance, Displays, Input, Wi-Fi, Bluetooth, Audio, Power, Updates & Snapshots,
-// Theme store, Apps, About. Run with `graphite-settings` (Super+I).
+// Backups, Theme store, Apps, About. Run with `graphite-settings` (Super+I).
 // Appearance/display scale/input go through the graphite-settings backend; the system panels
 // (Displays, Wi-Fi, Bluetooth, Audio, Power, Updates & Snapshots, About) go through
 // graphite-settings-backend, which returns JSON and validates every input.
@@ -33,6 +33,20 @@ ShellRoot {
     property var upd: ({ snapshots: [], boot_status_lines: [] })
     property var updCheck: ({})
     property bool checkingUpdates: false
+    // backups (graphite-settings-backend backups ...)
+    property var bk: ({})
+    property var bkSnaps: ({ snapshots: [] })
+    property bool bkConfigOpen: false
+    property string bkType: "local"
+    property bool bkAllowSame: false
+    property bool bkInitAfter: false
+    property string bkRestoreId: ""
+    property string bkRestoreDir: ""
+    function defaultRestoreDir() {
+        const d = new Date();
+        const pad = n => (n < 10 ? "0" : "") + n;
+        return (Quickshell.env("HOME") || "/tmp") + "/Restored-backup-" + d.getFullYear() + pad(d.getMonth() + 1) + pad(d.getDate());
+    }
 
     // confirmation dialog
     property bool confirmOpen: false
@@ -45,6 +59,7 @@ ShellRoot {
         ["appearance", "Appearance", "\u{f0d0}"], ["displays", "Displays", "\u{f0379}"], ["input", "Input", "\u{f030c}"],
         ["wifi", "Wi-Fi", "\u{f0928}"], ["bluetooth", "Bluetooth", "\u{f00af}"], ["audio", "Audio", "\u{f057e}"],
         ["power", "Power", "\u{f0079}"], ["updates", "Updates & Snapshots", "\u{f06b0}"],
+        ["backups", "Backups", "\u{f0c7}"],
         ["store", "Theme store", "\u{f0e2}"], ["apps", "Apps", "\u{f003b}"], ["about", "About", "\u{f02fd}"]
     ]
 
@@ -86,6 +101,7 @@ ShellRoot {
         if (p === "power" && !powerP.running) powerP.running = true;
         if (p === "updates" && !updP.running) updP.running = true;
         if (p === "about" && !aboutP.running) aboutP.running = true;
+        if (p === "backups") { if (!bkP.running) bkP.running = true; }
         if (p === "store") root.openStore();
         if (p === "apps") root.openApps("");
     }
@@ -152,6 +168,14 @@ ShellRoot {
         stdout: StdioCollector { onStreamFinished: root.updCheck = root.parse(this.text, { available: false, error: "Could not check for updates" }) }
         onExited: () => { root.checkingUpdates = false; root.say("", false); } }
 
+    Process { id: bkP; command: ["graphite-settings-backend", "backups", "status"]
+        stdout: StdioCollector { onStreamFinished: {
+            root.bk = root.parse(this.text, { configured: false, error: "Could not read the backup status" });
+            if (root.bk.configured && !bkSnapP.running) bkSnapP.running = true;
+        } } }
+    Process { id: bkSnapP; command: ["graphite-settings-backend", "backups", "snapshots"]
+        stdout: StdioCollector { onStreamFinished: root.bkSnaps = root.parse(this.text, { snapshots: [], error: "Could not list snapshots" }) } }
+
     // ---- backend actions
     Process { id: actP
         property string pendingPw: ""
@@ -165,6 +189,25 @@ ShellRoot {
             if (r && r.ok) root.say(r.message || "Done", false);
             else root.say((r && r.error) || actP.err.trim() || "The action failed", true);
             actP.out = ""; actP.err = "";
+            if (root.bkInitAfter) {
+                root.bkInitAfter = false;
+                if (r && r.ok) {
+                    root.bkConfigOpen = false;
+                    root.say("Destination saved; creating the encrypted repository…", false);
+                    bkInitP.running = true;
+                    return;
+                }
+            }
+            root.reloadCurrent();
+        } }
+    Process { id: bkInitP; command: ["graphite-settings-backend", "backups", "init"]
+        property string out: ""
+        stdout: StdioCollector { onStreamFinished: bkInitP.out = this.text }
+        onExited: () => {
+            const r = root.parse(bkInitP.out, null);
+            if (r && r.ok) root.say(r.message || "Encrypted backup repository ready", false);
+            else root.say("Destination saved, but the repository could not be created" + (r && r.error ? ": " + r.error : ""), true);
+            bkInitP.out = "";
             root.reloadCurrent();
         } }
     function reloadCurrent() {
@@ -175,6 +218,7 @@ ShellRoot {
         if (p === "audio") audioP.running = true;
         if (p === "power") powerP.running = true;
         if (p === "updates") updP.running = true;
+        if (p === "backups") { bkP.running = true; if (root.bk.configured) bkSnapP.running = true; }
         root.refresh();
     }
 
@@ -593,6 +637,123 @@ ShellRoot {
                                   onClicked: root.ask("Roll back to snapshot #" + modelData.number + "?",
                                                       "Your system root will be replaced by snapshot #" + modelData.number + " (" + (modelData.description || modelData.type) + "). The current state is kept as a safety snapshot. You will be asked for your password, then reboot.",
                                                       "Roll back", ["rollback", modelData.number, "--yes"]) } } } }
+
+                // ---------------- Backups: built-in encrypted backups (graphite-backup + restic)
+                Head { text: "Backups"; visible: root.page === "backups" }
+                Sub { visible: root.page === "backups"
+                      text: "Encrypted, deduplicated backups of your home folder with restic. Files are encrypted on this computer before they are written, so the USB drive, NAS or cloud storage never sees them unencrypted." }
+                Empty { visible: root.page === "backups" && root.bk.restic_installed === false
+                        text: "restic is not installed. Install it with: sudo pacman -S restic" }
+                Card { visible: root.page === "backups"
+                    RowLayout { Layout.fillWidth: true; spacing: 10
+                        Rectangle {
+                            id: bkPill
+                            readonly property string state: !root.bk.configured ? "off" : (root.bk.last && root.bk.last.result === "failed" ? "failed"
+                                                            : (root.bk.last ? "ok" : "ready"))
+                            implicitHeight: 26; implicitWidth: pillText.implicitWidth + 22; radius: 13
+                            color: Colors.background; border.width: 1
+                            border.color: state === "ok" ? Colors.accent : (state === "failed" ? Colors.red : Colors.overlay)
+                            Text { id: pillText; anchors.centerIn: parent; font.pixelSize: 12
+                                   color: bkPill.state === "failed" ? Colors.red : (bkPill.state === "ok" ? Colors.accent : Colors.muted)
+                                   text: bkPill.state === "off" ? "Not configured" : (bkPill.state === "failed" ? "Last backup failed"
+                                         : (bkPill.state === "ok" ? "Protected" : "Ready")) } }
+                        Text { text: "Status"; color: Colors.foreground; font.pixelSize: 16; font.bold: true; Layout.fillWidth: true }
+                        Spinner { active: bkP.running }
+                        Btn { label: "Refresh"; onClicked: { bkP.running = true; bkSnapP.running = root.bk.configured === true; } } }
+                    Repeater {
+                        model: {
+                            const b = root.bk, rows = [];
+                            const names = { local: "Local folder / USB drive", sftp: "NAS / server (SFTP)", s3: "Cloud storage (S3 / Cloudflare R2)" };
+                            rows.push(["Destination", b.configured ? (names[b.type] || b.type) + "   " + (b.target || "") : "Not set up yet"]);
+                            if (b.type === "local" && b.configured) {
+                                if (b.target_available === false) rows.push(["Drive", "Not connected or not mounted"]);
+                                else if (b.same_filesystem) rows.push(["Drive", "On the same disk as the system (use an external drive)"]);
+                            }
+                            if (b.last) rows.push(["Last backup", String(b.last.time || "").replace("T", " ").slice(0, 16) + "   " + (b.last.result || "")
+                                                   + (b.last.message ? "   " + b.last.message : "")]);
+                            else rows.push(["Last backup", "Never"]);
+                            if (b.last && b.last.last_verify) rows.push(["Last verify", String(b.last.last_verify.time || "").replace("T", " ").slice(0, 16) + "   " + b.last.last_verify.result]);
+                            const s = b.schedule || {};
+                            rows.push(["Daily backup", s.enabled ? "On" + (s.next ? "   ·  next " + String(s.next).replace("T", " ").slice(0, 16) : "") : "Off"]);
+                            if (b.keep) rows.push(["Kept", b.keep.daily + " daily, " + b.keep.weekly + " weekly, " + b.keep.monthly + " monthly"]);
+                            return rows;
+                        }
+                        RowLayout { required property var modelData; spacing: 16
+                            Text { text: modelData[0]; color: Colors.muted; font.pixelSize: 14; Layout.preferredWidth: 150 }
+                            Text { text: modelData[1]; color: Colors.foreground; font.pixelSize: 14; wrapMode: Text.Wrap; Layout.fillWidth: true } } }
+                    Row2 { label: "Daily schedule"
+                        Btn { label: "On"; on: !!(root.bk.schedule && root.bk.schedule.enabled); enabled: root.bk.configured === true
+                              onClicked: root.act(["backups", "schedule", "enable"], "Enabling daily backups…") }
+                        Btn { label: "Off"; on: !(root.bk.schedule && root.bk.schedule.enabled)
+                              onClicked: root.act(["backups", "schedule", "disable"], "Disabling daily backups…") } }
+                    RowLayout { Layout.fillWidth: true; spacing: 8
+                        Btn { label: "Back Up Now"; on: true; enabled: root.bk.configured === true && !actP.running
+                              onClicked: root.act(["backups", "run"], "Backing up…") }
+                        Btn { label: "Verify Integrity"; enabled: root.bk.configured === true && !actP.running
+                              onClicked: root.act(["backups", "verify"], "Verifying the backup repository…") }
+                        Btn { label: root.bk.configured ? "Configure Target" : "Set Up Backups"
+                              onClicked: { root.bkConfigOpen = !root.bkConfigOpen; bkPw.text = ""; bkKey.text = ""; bkSecret.text = ""; } } } }
+                Card { visible: root.page === "backups" && root.bkConfigOpen
+                    Text { text: "Backup destination"; color: Colors.foreground; font.pixelSize: 16; font.bold: true }
+                    Row2 { label: "Type"
+                        Repeater { model: [["local", "Local USB / disk"], ["sftp", "NAS (SFTP)"], ["s3", "S3 / Cloudflare R2"]]
+                            Btn { required property var modelData; label: modelData[1]; on: root.bkType === modelData[0]
+                                  onClicked: root.bkType = modelData[0] } } }
+                    Row2 { label: "Destination"
+                        Field { id: bkTarget
+                                placeholder: root.bkType === "local" ? "/run/media/you/USB/graphite-backup"
+                                             : (root.bkType === "sftp" ? "sftp:user@nas.local:/volume1/graphite" : "s3:https://<account>.r2.cloudflarestorage.com/<bucket>") } }
+                    Row2 { label: "Encryption password"
+                        Field { id: bkPw; secret: true; placeholder: root.bk.configured ? "Leave empty to keep the saved password" : "At least 8 characters; without it the backup cannot be restored" } }
+                    Row2 { label: "Access key ID"; visible: root.bkType === "s3"
+                        Field { id: bkKey; secret: true; placeholder: "S3 / R2 access key ID" } }
+                    Row2 { label: "Secret access key"; visible: root.bkType === "s3"
+                        Field { id: bkSecret; secret: true; placeholder: "S3 / R2 secret access key" } }
+                    Row2 { label: "Same disk"; visible: root.bkType === "local"
+                        Btn { label: root.bkAllowSame ? "Allowed (not recommended)" : "Not allowed"; on: root.bkAllowSame
+                              onClicked: root.bkAllowSame = !root.bkAllowSame } }
+                    Sub { text: "Keep the password somewhere safe (a password manager or on paper). It is stored only in ~/.config/graphite/backup.env (readable only by you) and is never shown or logged." }
+                    RowLayout { Layout.fillWidth: true; spacing: 8
+                        Btn { label: "Save & Initialize"; on: true
+                              onClicked: {
+                                  const args = ["backups", "configure", "--type", root.bkType, "--target", bkTarget.text.trim()];
+                                  if (root.bkType === "local" && root.bkAllowSame) args.push("--allow-same-filesystem");
+                                  let secret = bkPw.text;
+                                  if (root.bkType === "s3") secret += "\n" + bkKey.text.trim() + "\n" + bkSecret.text.trim();
+                                  bkPw.text = ""; bkKey.text = ""; bkSecret.text = "";
+                                  root.bkInitAfter = true;
+                                  root.actStdin(args, secret, "Saving the backup destination…");
+                              } }
+                        Btn { label: "Cancel"; onClicked: { bkPw.text = ""; bkKey.text = ""; bkSecret.text = ""; root.bkConfigOpen = false; } } } }
+                Card { visible: root.page === "backups"
+                    RowLayout { Layout.fillWidth: true; spacing: 8
+                        Text { text: "Snapshots"; color: Colors.foreground; font.pixelSize: 16; font.bold: true; Layout.fillWidth: true }
+                        Spinner { active: bkSnapP.running }
+                        Btn { label: "Refresh"; enabled: root.bk.configured === true; onClicked: bkSnapP.running = true } }
+                    Sub { visible: root.bk.configured !== true; text: "Set up a backup destination to see snapshots." }
+                    Sub { visible: root.bk.configured === true && root.bkSnaps.error !== undefined; text: root.bkSnaps.error || "" }
+                    Sub { visible: root.bk.configured === true && root.bkSnaps.error === undefined && (root.bkSnaps.snapshots || []).length === 0
+                          text: bkSnapP.running ? "Loading snapshots…" : "No snapshots yet. Use Back Up Now." }
+                    Sub { visible: (root.bkSnaps.snapshots || []).length > 0
+                          text: "Restoring always writes into a new folder, never over your current files." }
+                    Repeater { model: root.page === "backups" ? (root.bkSnaps.snapshots || []) : []
+                        ColumnLayout { id: snapRow; required property var modelData; Layout.fillWidth: true; spacing: 6
+                            RowLayout { Layout.fillWidth: true; spacing: 12
+                                Text { text: snapRow.modelData.id; color: Colors.accent; font.family: "monospace"; font.pixelSize: 14; Layout.preferredWidth: 80 }
+                                ColumnLayout { Layout.fillWidth: true; spacing: 1
+                                    Text { text: String(snapRow.modelData.time || "").replace("T", " ").slice(0, 16); color: Colors.foreground; font.pixelSize: 13 }
+                                    Text { text: (snapRow.modelData.paths || []).join(", "); color: Colors.muted; font.pixelSize: 11; elide: Text.ElideRight; Layout.fillWidth: true } }
+                                Btn { label: root.bkRestoreId === snapRow.modelData.id ? "Close" : "Restore…"
+                                      onClicked: root.bkRestoreId = root.bkRestoreId === snapRow.modelData.id ? "" : snapRow.modelData.id } }
+                            RowLayout { visible: root.bkRestoreId === snapRow.modelData.id; Layout.fillWidth: true; spacing: 8
+                                Field { id: restoreDir; text: root.bkRestoreDir; placeholder: root.defaultRestoreDir()
+                                        onTextChanged: root.bkRestoreDir = text }
+                                Btn { label: "Restore"; on: true
+                                      onClicked: { const d = (restoreDir.text.trim() || root.defaultRestoreDir());
+                                                   root.bkRestoreId = "";
+                                                   root.act(["backups", "restore", snapRow.modelData.id, d], "Restoring snapshot " + snapRow.modelData.id + "…"); } } }
+                            Sub { visible: root.bkRestoreId === snapRow.modelData.id
+                                  text: "Restore preview: snapshot " + snapRow.modelData.id + " → " + (restoreDir.text.trim() || root.defaultRestoreDir()) } } } }
 
                 // ---------------- Theme store: graphite-theme-* packages from the signed Graphite repo
                 Head { text: "Theme store"; visible: root.page === "store" }

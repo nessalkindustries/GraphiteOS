@@ -16,5 +16,6 @@ networkmanager
 nano
 vim
 man-db
+restic
 os-prober
 ntfs-3g
