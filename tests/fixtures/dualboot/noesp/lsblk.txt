@@ -1,0 +1,2 @@
+/dev/fx 68719476736 - - gpt disk
+/dev/fx2 21474836480 ntfs ebd0a0a2-b9e5-4433-87c0-68b6b72699c7 - part

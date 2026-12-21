@@ -1,0 +1,2 @@
+/dev/fx 68719476736 - - dos disk
+/dev/fx1 21474836480 ntfs - - part

@@ -31,3 +31,33 @@ NVIDIA driver in Arch's official repos) do not support older cards.
 - **Not tested on real hardware**: that the module loads, Hyprland starts on the NVIDIA GPU, hybrid
   Intel+NVIDIA laptops, suspend/resume, the LTS boot entry with an NVIDIA card. See the NVIDIA section of
   `docs/hardware-test-checklist.md`.
+
+## Wayland, suspend and resume (applied by `graphite power setup`)
+`sudo graphite power setup` (also run by the installer and on `graphite-config` upgrades) configures
+NVIDIA **only when an NVIDIA GPU is present and an NVIDIA driver is installed**. On AMD, Intel and
+virtual machines it writes nothing NVIDIA-related and removes Graphite's NVIDIA files if they exist.
+
+| GPU class (`graphite power gpu-class`) | What is applied |
+|---|---|
+| `nvidia`: Turing or newer, no other GPU | modprobe `nvidia_drm modeset=1 fbdev=1` and `nvidia NVreg_PreserveVideoMemoryAllocations=1`; the same modeset options on the kernel cmdline; NVIDIA modules in the initramfs; `nvidia-suspend`, `nvidia-resume`, `nvidia-hibernate` enabled; Hyprland: hardware cursors off, `LIBVA_DRIVER_NAME=nvidia`, `__GLX_VENDOR_LIBRARY_NAME=nvidia` |
+| `hybrid`: Intel/AMD iGPU + Turing or newer NVIDIA | same kernel/suspend settings and hardware cursors off, but **no** forced NVIDIA VA-API/GLX vendor, so the laptop display driven by the iGPU keeps working |
+| `legacy`: NVIDIA older than Turing | nothing (stays on nouveau) |
+| `none` | nothing |
+
+The Hyprland settings live in `/etc/graphite/hypr-nvidia.conf` (and `.lua` for Hyprland >= 0.57). The
+shipped configs load them; they are empty on machines without NVIDIA. Existing users get the load line
+through a migration.
+
+## Laptops
+A machine is treated as a laptop when it has a battery or its DMI chassis type is a notebook,
+laptop, convertible or tablet. Laptops get `/etc/systemd/logind.conf.d/90-graphite-laptop.conf`:
+closing the lid suspends (also on AC power), a docked laptop with the lid closed stays awake.
+`upower`, `brightnessctl` and `power-profiles-daemon` are already installed; no second power manager is added.
+
+```
+graphite power                     status: profile, battery, laptop/desktop, GPU class, NVIDIA sleep services, lid
+graphite power profile             current profile
+graphite power profile power-saver|balanced|performance
+sudo graphite power setup          apply the NVIDIA + laptop settings for this machine (idempotent)
+```
+Not tested on real NVIDIA or laptop hardware yet.

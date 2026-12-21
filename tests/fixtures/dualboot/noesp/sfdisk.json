@@ -1,0 +1,1 @@
+{"partitiontable": {"label": "gpt", "id": "X", "device": "/dev/fx", "unit": "sectors", "firstlba": 2048, "lastlba": 134217694, "sectorsize": 512, "partitions": [{"node": "/dev/fx2", "start": 2099200, "size": 41943040, "type": "ebd0a0a2-b9e5-4433-87c0-68b6b72699c7", "uuid": "b"}]}}
