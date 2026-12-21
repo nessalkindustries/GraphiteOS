@@ -73,3 +73,25 @@ When `pacman -Syu` fails inside `graphite update`, it stops, skips migrations an
 
 Do not reboot a half-applied update unless you rolled back: the kernel on /boot (not snapshotted) may not
 match the modules on /. Test: `tests/update-recovery-check.sh`.
+
+## Boot health check and `graphite boot-status`
+
+After `graphite update`, the next boot is checked by `graphite-boot-check.service`. Run
+
+```sh
+graphite boot-status
+```
+
+to see:
+
+- `boot:` whether you are on the installed root (`@`) or on a snapshot booted from the GRUB submenu.
+  A snapshot boot is **temporary** (read-only snapshot plus a RAM overlay; changes are lost on reboot).
+  Make it permanent with `sudo graphite rollback <that number>`, then reboot.
+- `last update:` `pending` (not rebooted/checked yet), `verified`, `failed` (with the reason and the
+  recovery commands) or `rolled-back`.
+- `undo snapshot:` the pre-update snapshot of the last update.
+
+If the update is `failed`, go back with `graphite rollback N` (N = the undo snapshot) and reboot. If the
+desktop does not start, reboot, pick **Graphite snapshots** in GRUB, choose snapshot N and a kernel, log in,
+then run `sudo graphite rollback N` and reboot. The GRUB snapshot menu is refreshed by `grub-btrfsd` and
+also by `graphite update` and `graphite rollback`.

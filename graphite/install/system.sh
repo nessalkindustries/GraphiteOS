@@ -10,6 +10,7 @@ if ((! LIVE)); then
   systemctl enable sddm.service >/dev/null 2>&1 \
     || ln -sfn /usr/lib/systemd/system/sddm.service /etc/systemd/system/display-manager.service
   enable graphite-firewall.service power-profiles-daemon.service bluetooth.service
+  enable graphite-boot-check.service   # verifies the first boot after each graphite update
   enable fstrim.timer paccache.timer reflector.timer fwupd-refresh.timer
   [[ $PROFILE == full ]] && enable docker.service
   for g in gamemode realtime; do usermod -aG "$g" "$TARGET_USER" 2>/dev/null || true; done   # one call per group: a missing group must not skip the rest
