@@ -15,4 +15,6 @@ sudo
 networkmanager
 nano
 vim
-man-db os-prober ntfs-3g
+man-db
+os-prober
+ntfs-3g
