@@ -17,5 +17,10 @@ nano
 vim
 man-db
 restic
+cups
+nss-mdns
+avahi
+fprintd
+sbctl
 os-prober
 ntfs-3g

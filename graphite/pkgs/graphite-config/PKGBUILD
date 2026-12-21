@@ -3,7 +3,7 @@
 # Never overwrites files owned by other packages (rule: overlay, not replacement).
 pkgname=graphite-config
 pkgver=0.3.0
-pkgrel=42
+pkgrel=43
 pkgdesc="Graphite defaults: CLI, themes, user config skeleton, system drop-ins"
 arch=(any)
 url="https://github.com/nessalkindustries/GraphiteOS"
@@ -50,6 +50,9 @@ package() {
   # Graphite Store: curated app catalog + launcher entry (store window: /etc/skel/.config/quickshell/graphite-store)
   install -Dm644 "$src/assets/store/catalog.json" "$share/assets/store/catalog.json"
   install -Dm644 "$src/assets/store/graphite-store.desktop" "$pkgdir/usr/share/applications/graphite-store.desktop"
+  # Welcome wizard: launcher entry + XDG autostart (login; skips when ~/.config/graphite/welcome-done exists)
+  install -Dm644 "$src/assets/applications/graphite-welcome.desktop" "$pkgdir/usr/share/applications/graphite-welcome.desktop"
+  install -Dm644 "$src/assets/autostart/graphite-welcome.desktop" "$pkgdir/etc/xdg/autostart/graphite-welcome.desktop"
   install -Dm644 -t "$pkgdir/usr/share/plymouth/themes/graphite" "$src"/assets/plymouth/graphite/*
   install -d "$pkgdir/usr/share/sddm/themes/graphite"
   cp -r "$src"/assets/sddm-theme/. "$pkgdir/usr/share/sddm/themes/graphite/"
