@@ -38,6 +38,7 @@ Usage: graphite <command> [args]
   keybinds                    keybinding cheatsheet (also Super+K)
   snapshots                   list Snapper snapshots of /
   rollback N                  make snapshot N the new root (reboot afterwards)
+  boot-status                 this boot (installed root or GRUB snapshot) and the last update's boot check
   secureboot status|plan|setup|sign|verify   opt-in Secure Boot with sbctl (docs/secure-boot.md)
   doctor                      health checks (services, portals, snapshots, firewall, zram, repo signatures, disk space, GPU driver)
   logs [PATH]                 collect a diagnostic tarball (default /tmp/graphite-logs-*.tar.gz; no secrets)
@@ -127,6 +128,75 @@ pre_update_snapshot() {
     echo "To update anyway, run: graphite update --allow-no-snapshot"
   } >&2
   exit 1
+}
+
+# --- GRUB snapshot menu + post-update boot check state ---------------------
+# grub-btrfs (/etc/grub.d/41_snapshots-btrfs) writes /boot/grub/grub-btrfs.cfg, which the
+# 'Graphite snapshots' submenu of grub.cfg loads. grub-btrfsd regenerates it when /.snapshots
+# changes; update and rollback also refresh it explicitly so the menu is current right away.
+# Never fails the caller: outside a GRUB/Btrfs system (tests, containers) it just returns.
+# (GRAPHITE_GRUB_SNAPSHOT_GEN / GRAPHITE_GRUB_DIR redirect the paths in tests only.)
+refresh_grub_snapshots() {
+  local gen=${GRAPHITE_GRUB_SNAPSHOT_GEN:-/etc/grub.d/41_snapshots-btrfs} grubdir=${GRAPHITE_GRUB_DIR:-/boot/grub}
+  [[ -x $gen && -d $grubdir ]] || return 0
+  if [[ $EUID -eq 0 ]]; then
+    "$gen" >/dev/null 2>&1 || true
+  elif command -v sudo >/dev/null 2>&1; then
+    sudo "$gen" >/dev/null 2>&1 || true
+  fi
+  if grep -qsE '^[[:space:]]*(menuentry|submenu) ' "$grubdir/grub-btrfs.cfg"; then
+    echo "--- GRUB snapshot menu refreshed ($grubdir/grub-btrfs.cfg)"
+  else
+    echo "--- note: the GRUB snapshot menu ($grubdir/grub-btrfs.cfg) has no snapshot entries; regenerate with: sudo grub-mkconfig -o /boot/grub/grub.cfg"
+  fi
+  return 0
+}
+
+# Where the boot check keeps the last update's verification state (root-writable only).
+UPDATE_STATE=${GRAPHITE_UPDATE_STATE:-/var/lib/graphite/update-state}
+
+as_root() { if [[ $EUID -eq 0 ]]; then "$@"; else sudo "$@"; fi; }
+
+# After a successful update: record status=pending so graphite-boot-check.service verifies the
+# next boot (pre_snapshot is empty when the update ran without a pre-update snapshot).
+record_pending_boot_check() {
+  local kernel dir tmp content
+  dir=$(dirname "$UPDATE_STATE")
+  kernel=$(ls /usr/lib/modules 2>/dev/null | sort -V | tail -1 || true)
+  content=$(printf 'pre_snapshot=%s\ntimestamp=%s\ntarget_kernel=%s\nstatus=pending\nboot_attempts=0' \
+    "$PRE_SNAP" "$(date -Is)" "$kernel")
+  tmp="$UPDATE_STATE.tmp.$$"
+  if [[ -d $dir && -w $dir ]]; then
+    if printf '%s\n' "$content" > "$tmp" && chmod 644 "$tmp" && mv -f "$tmp" "$UPDATE_STATE"; then return 0; fi
+  elif printf '%s\n' "$content" | as_root tee "$tmp" >/dev/null 2>&1; then
+    as_root chmod 644 "$tmp" >/dev/null 2>&1 || true
+    if as_root mv -f "$tmp" "$UPDATE_STATE" >/dev/null 2>&1; then return 0; fi
+  fi
+  as_root rm -f "$tmp" >/dev/null 2>&1 || true
+  echo "--- note: could not record the post-update boot check state ($UPDATE_STATE)"
+  return 0
+}
+
+# After a rollback: the pending/failed update has been undone; remember which snapshot is now @.
+record_rollback_state() {
+  local n=$1
+  [[ -f $UPDATE_STATE ]] || return 0
+  if [[ -w $UPDATE_STATE ]]; then
+    sed -i -e 's/^status=.*/status=rolled-back/' "$UPDATE_STATE"
+    if grep -q '^rolled_back_to=' "$UPDATE_STATE"; then
+      sed -i "s/^rolled_back_to=.*/rolled_back_to=$n/" "$UPDATE_STATE"
+    else
+      echo "rolled_back_to=$n" >> "$UPDATE_STATE"
+    fi
+  else
+    as_root sed -i -e 's/^status=.*/status=rolled-back/' "$UPDATE_STATE" 2>/dev/null || return 0
+    if as_root grep -q '^rolled_back_to=' "$UPDATE_STATE" 2>/dev/null; then
+      as_root sed -i "s/^rolled_back_to=.*/rolled_back_to=$n/" "$UPDATE_STATE" 2>/dev/null || true
+    else
+      echo "rolled_back_to=$n" | as_root tee -a "$UPDATE_STATE" >/dev/null 2>&1 || true
+    fi
+  fi
+  return 0
 }
 
 # Before anything changes: no pacman lock and enough free space for the download, the snapshot
@@ -241,6 +311,12 @@ update() {
   if [[ ! -d /usr/lib/modules/$(uname -r) ]]; then
     echo "--- kernel updated: reboot to use the new kernel."
   fi
+  refresh_grub_snapshots
+  record_pending_boot_check
+  if [[ -n $PRE_SNAP ]]; then
+    echo "--- after the reboot, the boot health check verifies this update; see: graphite boot-status"
+    echo "    (if it does not boot well: pick snapshot #$PRE_SNAP in the GRUB snapshots submenu, or run graphite rollback $PRE_SNAP)"
+  fi
 }
 
 repo() {
@@ -295,6 +371,8 @@ rollback() {
     echo "         After rebooting run: sudo pacman -S linux linux-lts   (or pick the LTS entry in GRUB)."
   fi
   umount "$top"; rmdir "$top"
+  record_rollback_state "$n"
+  refresh_grub_snapshots
   echo "Rolled back: @ is now a copy of snapshot $n; old root kept as @.before-rollback-$ts."
   echo "Reboot to use it. Delete the old root later with: btrfs subvolume delete (via subvolid=5 mount)."
 }
@@ -324,6 +402,10 @@ doctor() {
   check "zram swap active" 'grep -q zram /proc/swaps'
   check "snapper root config" 'test -f /etc/snapper/configs/root'
   check "grub-btrfsd running" 'systemctl is-active grub-btrfsd.service'
+  if [[ -d ${GRAPHITE_GRUB_DIR:-/boot/grub} && -x ${GRAPHITE_GRUB_SNAPSHOT_GEN:-/etc/grub.d/41_snapshots-btrfs} ]]; then
+    check "GRUB snapshot menu has entries (/boot/grub/grub-btrfs.cfg)" 'grep -qsE "^[[:space:]]*(menuentry|submenu) " "${GRAPHITE_GRUB_DIR:-/boot/grub}/grub-btrfs.cfg"'
+  fi
+  boot_status_report
   check "power-profiles-daemon active" 'systemctl is-active power-profiles-daemon.service'
   check "timers: fstrim paccache reflector" 'systemctl is-enabled fstrim.timer paccache.timer reflector.timer'
   # sudoers files are root-only (0440 in a 0750 dir): as a normal user the old grep could not read
@@ -486,6 +568,8 @@ logs() {
     fi
   } > "$tmp/hardware.txt"
   doctor > "$tmp/doctor.txt" 2>&1 || true
+  boot_check_cmd status > "$tmp/boot-status.txt" 2>&1 || true
+  if [[ -r $UPDATE_STATE ]]; then cp "$UPDATE_STATE" "$tmp/update-state.txt" 2>/dev/null || true; fi
   if command -v journalctl >/dev/null 2>&1; then
     journalctl -b --no-pager -n 500 > "$tmp/journal-boot.txt" 2>&1 || true
     journalctl -b -p err --no-pager > "$tmp/journal-errors.txt" 2>&1 || true
@@ -500,6 +584,30 @@ logs() {
   ( umask 077; tar -czf "$out" -C "$tmp" . )
   chmod 600 "$out" 2>/dev/null || true
   echo "$out"
+}
+
+# boot-status: the helper lives next to this script in the repo/package, or on PATH
+boot_check_cmd() {
+  if [[ -x $GRAPHITE_PATH/bin/graphite-boot-check ]]; then
+    GRAPHITE_UPDATE_STATE="$UPDATE_STATE" "$GRAPHITE_PATH/bin/graphite-boot-check" "$@"
+  else
+    GRAPHITE_UPDATE_STATE="$UPDATE_STATE" graphite-boot-check "$@"
+  fi
+}
+
+# doctor: show the boot and last-update status; a failed boot check or a snapshot boot is a FAIL
+boot_status_report() {
+  local out st
+  command -v graphite-boot-check >/dev/null 2>&1 || [[ -x $GRAPHITE_PATH/bin/graphite-boot-check ]] || return 0
+  out=$(boot_check_cmd status 2>/dev/null) || return 0
+  echo "Boot and last update"
+  sed 's/^/  /' <<<"$out"
+  st=$(sed -n 's/^last update:[[:space:]]*\([a-z-]*\).*/\1/p' <<<"$out")
+  if [[ $st == failed ]] || grep -q '^boot:[[:space:]]*snapshot' <<<"$out"; then
+    echo "  FAIL  last update boot check / snapshot boot (see above and docs/recovery.md)"
+    fail=1
+  fi
+  return 0
 }
 
 cmd=${1:-help}; shift || true
@@ -523,6 +631,7 @@ case $cmd in
   apps) graphite-apps "$@" ;;
   snapshots) snapshots ;;
   rollback) rollback "$@" ;;
+  boot-status) boot_check_cmd status "$@" ;;
   splash) splash "$@" ;;
   secureboot) exec graphite-secureboot "$@" ;;
   doctor) doctor ;;

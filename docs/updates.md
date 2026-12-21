@@ -74,3 +74,25 @@ fails, the update stops there. Test: `tests/update-keyring-check.sh`.
 ## Cleaning up after a rollback
 
 `graphite rollback N` preserves the previous root subvolume as `@.before-rollback-<timestamp>` on the top-level Btrfs volume (`subvolid=5`). Once you confirm the rolled-back system works, reclaim space by removing old `@.before-rollback-*` subvolumes as described in [docs/recovery.md](recovery.md#5-cleaning-up).
+
+## After the reboot: boot health check
+
+When `graphite update` finishes, it records a pending boot check in `/var/lib/graphite/update-state`
+(`pre_snapshot`, `timestamp`, `target_kernel`, `status=pending`, `boot_attempts=0`) and refreshes the
+GRUB snapshot menu. On the next boot, `graphite-boot-check.service` runs after `multi-user.target`:
+
+- **healthy** (installed root `@`, `/` writable, journal readable, D-Bus and a network manager active,
+  no failed systemd units): the state becomes `verified`.
+- **unhealthy**, or the boot came from a snapshot in the GRUB snapshot menu: the state becomes `failed`
+  with the reason, and the journal (and a wall message) says how to recover:
+  `graphite rollback N` with the pre-update snapshot, or picking snapshot N in the GRUB snapshots submenu.
+
+`graphite boot-status` shows whether this boot is the installed root or a GRUB snapshot, whether `/` is
+writable, and the last update's status (`pending`, `verified`, `failed`, `rolled-back`) with its undo
+snapshot. `graphite doctor` includes the same block, and `graphite logs` puts `boot-status.txt` and
+`update-state.txt` in the diagnostic bundle. `graphite rollback N` marks the state `rolled-back`.
+
+The check never blocks or fails the boot, and it never rolls back by itself. See [recovery.md](recovery.md).
+Systems installed before this feature get the service enabled when `graphite-config` is upgraded.
+
+Test: `tests/bootable-snapshots-check.sh` (no VM).
