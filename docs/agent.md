@@ -307,5 +307,40 @@ preview cards for pending snapshot-backed actions (command, snapshot badge, Appr
 **Recent snapshot actions** with their snapshot number and a **Rollback** button that asks for
 confirmation before running `pkexec graphite rollback <N>`.
 
-The model's tool list is unchanged: it still only proposes the three Stage 3 changes.
+The model's tool list was unchanged in Milestone 4; see "Natural-language OS control" below for the two tools added later.
 Test: `tests/agent-os-native-check.sh`.
+
+## Natural-language OS control: diagnose_system and propose_safe_action
+
+Two tools let you ask the assistant in plain English, e.g. "why is my Bluetooth cutting out?",
+"is anything broken on my system?", "restart Bluetooth" or "set performance mode":
+
+- **diagnose_system** (read-only): runs the built-in diagnose engine (boot/snapshots, failed
+  services, journal and kernel errors, GPU/NVIDIA/power, network, Bluetooth, audio, disk space) and
+  returns structured findings with severity and suggested safe fixes. Optional focus
+  (boot, services, journal, kernel, power, network, bluetooth, audio, disk) keeps that area plus
+  every problem found. It changes nothing.
+- **propose_safe_action** (proposal only, never executes): action (one of the fixed run-safe
+  actions: install-app, remove-app, service-restart, service-enable, service-disable,
+  power-profile, power-setup), target, and a short plain-English reason. It uses the same
+  validation and proposal builder as run-safe and stores a real proposal in
+  ~/.local/state/graphite-agent/safe-pending.json that expires after 10 minutes. The tool result
+  gives the proposal ID (sN), the exact command, the risk level, the Snapper pre-snapshot plan and
+  the rollback command.
+
+The model can never approve or run a proposal: there is no tool for run-safe approve, pkexec,
+pacman, systemctl or any other mutating command, and extra arguments such as approve are
+refused. Only you run it, with **Approve (Snapshot + Run)** on the card or
+graphite-agent run-safe approve sN (or cancel it with **Cancel** / run-safe deny sN). Approval
+takes and verifies the labelled Snapper snapshot first, then runs the fixed command, and writes the
+audit log, exactly as for CLI proposals.
+
+In the agent panel, a propose_safe_action proposal made in the chat shows up as a highlighted card
+right under the answer (summary, reason, command, risk, snapshot plan, rollback) with
+**Approve (Snapshot + Run)** and **Cancel**. The OS Health drawer still lists every pending
+snapshot-backed action.
+
+With several agents on (the default), the System agent has both tools and the Software agent has
+propose_safe_action; the general assistant has every tool.
+
+Test: tests/agent-os-native-check.sh (mocked LLM, pacman, Snapper helper and pkexec).

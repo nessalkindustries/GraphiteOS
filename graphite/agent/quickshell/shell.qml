@@ -60,6 +60,13 @@ ShellRoot {
     property string healthLabel: root.diagRunning ? "Checking…" : !root.diag.severity ? "OS health: not checked" : root.diag.healthy ? "System Healthy" : (root.diag.issues || []).length + " issue(s) · " + root.diag.severity
     function runDiag() { if (!diagP.running) diagP.running = true; }
     function refreshSafe() { if (!safeP.running) safeP.running = true; }
+    // Natural-language OS control: proposals the chat's propose_safe_action tool created (ids "sN").
+    // They are the same pending run-safe proposals; only Approve (Snapshot + Run) / Cancel here,
+    // or "graphite-agent run-safe approve ID", runs / drops one. The model never approves.
+    property var chatSafeIds: []
+    property var chatSafe: root.safePending.filter(p => root.chatSafeIds.indexOf(String(p.id)) >= 0)
+    property string chatSafeNew: ""     // the newest chat proposal: its card is highlighted
+    function chatProposed(id) { id = String(id); if (root.chatSafeIds.indexOf(id) < 0) root.chatSafeIds = root.chatSafeIds.concat([id]); root.chatSafeNew = id; root.refreshSafe(); }
     function safeDecide(verb, id) { if (safeActP.running) return; safeActP.command = ["graphite-agent", "run-safe", verb, String(id), "--json"]; safeActP.running = true; }
     function rollback(n) { if (rbP.running || !/^[0-9]+$/.test(String(n))) return; root.confirmRollback = ""; rbP.command = ["pkexec", "graphite", "rollback", String(n)]; rbP.running = true; }
     function copyText(t) { clipP.command = ["sh", "-c", "printf %s \"$1\" | wl-copy", "graphite-copy", t]; clipP.running = true; root.note = "Copied."; }
@@ -81,7 +88,7 @@ ShellRoot {
         q = q.trim();
         if (!q.length || ask.running) return;
         root.spoken = !!byVoice; root.shutUp();
-        root.question = q; root.answer = ""; root.note = ""; root.cited = ""; root.steps = []; root.agentNow = ""; root.via = ""; root.viaWhy = "";
+        root.question = q; root.answer = ""; root.note = ""; root.chatSafeIds = []; root.chatSafeNew = ""; root.cited = ""; root.steps = []; root.agentNow = ""; root.via = ""; root.viaWhy = "";
         ask.command = ["graphite-agent", "ask", "--jsonl", q];
         ask.running = true;
     }
@@ -117,11 +124,12 @@ ShellRoot {
             else if (m.type === "tool") { root.note = (m.ok ? "Checked " : "Refused tool ") + m.name; root.steps = root.steps.concat([(m.ok ? "✓ " : "✗ ") + m.name]); }
             else if (m.type === "notes") root.cited = m.ids.join(", ");
             else if (m.type === "action") root.refresh();
+            else if (m.type === "safe_action") { root.chatProposed(m.id); root.note = "Proposed " + m.id + ": waiting for your approval"; }
             else if (m.type === "cancelled") root.note = "Stopped.";
             else if (m.type === "error") root.note = m.text;
             else if (m.type === "done" && root.note.startsWith("Checked")) root.note = "";
         } }
-        onExited: (code) => { if (code !== 0 && code !== 130 && !root.note.length) root.note = "The agent stopped (exit " + code + ")."; statusP.running = true; root.refresh();
+        onExited: (code) => { if (code !== 0 && code !== 130 && !root.note.length) root.note = "The agent stopped (exit " + code + ")."; statusP.running = true; root.refresh(); root.refreshSafe();
             if (code === 0 && root.spoken && root.answer.length && root.st.tts) root.say(root.answer); }
     }
     Process { id: listenP; command: ["graphite-agent", "listen", "--jsonl"]
@@ -344,6 +352,24 @@ ShellRoot {
                                color: root.answer.length ? Colors.foreground : Colors.muted; font.family: root.uiFont; font.pixelSize: 14; wrapMode: Text.Wrap; textFormat: Text.PlainText; Layout.fillWidth: true }
                         Text { visible: root.steps.length > 0; text: "Agents: " + root.steps.join(" "); color: Colors.muted; font.family: root.uiFont; font.pixelSize: 12; wrapMode: Text.Wrap; Layout.fillWidth: true }
                         Text { visible: root.cited.length > 0; text: "From your notes: " + root.cited; color: Colors.muted; font.family: root.uiFont; font.pixelSize: 12; Layout.fillWidth: true }
+                        Repeater { model: root.chatSafe   // snapshot-backed safe actions proposed in this chat
+                            delegate: Rectangle { Layout.fillWidth: true; radius: 12; color: Colors.overlay
+                                border.color: Colors.accent; border.width: modelData.id === root.chatSafeNew ? 2 : 1
+                                implicitHeight: csc.implicitHeight + 20
+                                Behavior on border.width { NumberAnimation { duration: 150 } }
+                                ColumnLayout { id: csc; anchors { left: parent.left; right: parent.right; top: parent.top; margins: 10 } spacing: 4
+                                    Text { text: "Snapshot-backed system action · " + modelData.id + " · risk " + modelData.risk + " · proposed by the assistant, expires after 10 minutes"
+                                        color: modelData.id === root.chatSafeNew ? Colors.accent : Colors.muted; font.family: root.uiFont; font.pixelSize: 11; wrapMode: Text.Wrap; textFormat: Text.PlainText; Layout.fillWidth: true }
+                                    Text { text: modelData.summary; color: Colors.foreground; font.family: root.uiFont; font.pixelSize: 14; font.bold: true; wrapMode: Text.Wrap; textFormat: Text.PlainText; Layout.fillWidth: true }
+                                    Text { visible: !!modelData.reason; text: "why: " + (modelData.reason || ""); color: Colors.muted; font.family: root.uiFont; font.pixelSize: 12; wrapMode: Text.Wrap; textFormat: Text.PlainText; Layout.fillWidth: true }
+                                    Text { text: "command: " + modelData.command; color: Colors.muted; font.family: root.uiFont; font.pixelSize: 12; wrapMode: Text.Wrap; textFormat: Text.PlainText; Layout.fillWidth: true }
+                                    Text { text: modelData.snapshot && modelData.snapshot.will_create ? "Snapshot protected: / is snapshotted before the change" : "No snapshot possible: " + (modelData.snapshot ? modelData.snapshot.detail : "")
+                                        color: modelData.snapshot && modelData.snapshot.will_create ? Colors.accent : root.amber; font.family: root.uiFont; font.pixelSize: 12; wrapMode: Text.Wrap; textFormat: Text.PlainText; Layout.fillWidth: true }
+                                    Text { visible: !!modelData.rollback; text: "rollback: " + (modelData.rollback || ""); color: Colors.muted; font.family: root.uiFont; font.pixelSize: 12; wrapMode: Text.Wrap; textFormat: Text.PlainText; Layout.fillWidth: true }
+                                    Text { text: "Nothing has changed yet. Only you can approve this."; color: Colors.muted; font.family: root.uiFont; font.pixelSize: 12; Layout.fillWidth: true }
+                                    RowLayout { spacing: 8
+                                        Btn { label: safeActP.running ? "Working…" : "Approve (Snapshot + Run)"; on: true; onClicked: root.safeDecide("approve", modelData.id) }
+                                        Btn { label: "Cancel"; onClicked: root.safeDecide("deny", modelData.id) } } } } }
                         Repeater { model: root.pending   // proposed changes: nothing happens until Approve
                             delegate: Rectangle { Layout.fillWidth: true; radius: 12; color: Colors.overlay
                                 border.color: Colors.accent; border.width: 1; implicitHeight: card.implicitHeight + 20
