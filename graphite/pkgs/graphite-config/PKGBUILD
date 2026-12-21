@@ -3,7 +3,7 @@
 # Never overwrites files owned by other packages (rule: overlay, not replacement).
 pkgname=graphite-config
 pkgver=0.3.0
-pkgrel=40
+pkgrel=41
 pkgdesc="Graphite defaults: CLI, themes, user config skeleton, system drop-ins"
 arch=(any)
 url="https://github.com/nessalkindustries/GraphiteOS"
@@ -47,6 +47,9 @@ package() {
   install -Dm644 "$src/assets/fonts/ChakraPetch-Bold.ttf" "$pkgdir/usr/share/fonts/graphite/ChakraPetch-Bold.ttf"
   install -Dm644 "$src/assets/fonts/OFL-ChakraPetch.txt" "$pkgdir/usr/share/licenses/$pkgname/OFL-ChakraPetch.txt"
   install -Dm644 "$src/assets/fastfetch/logo.txt" "$share/fastfetch/logo.txt"
+  # Graphite Store: curated app catalog + launcher entry (store window: /etc/skel/.config/quickshell/graphite-store)
+  install -Dm644 "$src/assets/store/catalog.json" "$share/assets/store/catalog.json"
+  install -Dm644 "$src/assets/store/graphite-store.desktop" "$pkgdir/usr/share/applications/graphite-store.desktop"
   install -Dm644 -t "$pkgdir/usr/share/plymouth/themes/graphite" "$src"/assets/plymouth/graphite/*
   install -d "$pkgdir/usr/share/sddm/themes/graphite"
   cp -r "$src"/assets/sddm-theme/. "$pkgdir/usr/share/sddm/themes/graphite/"
