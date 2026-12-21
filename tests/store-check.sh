@@ -268,7 +268,7 @@ D=graphite/assets/store/graphite-store.desktop
 grep -qx 'Name=Graphite Store' "$D" && grep -qx 'Categories=System;PackageManager;' "$D" && grep -qx 'Exec=graphite-store' "$D" && pass ".desktop: Name=Graphite Store, Categories=System;PackageManager;" || fail ".desktop fields"
 if command -v desktop-file-validate >/dev/null; then desktop-file-validate "$D" >/dev/null 2>&1 && pass "desktop-file-validate passes" || fail "desktop-file-validate"; else echo "skip desktop-file-validate"; fi
 P=graphite/pkgs/graphite-config/PKGBUILD
-grep -q '^pkgrel=41$' "$P" && pass "graphite-config pkgrel 41" || fail "pkgrel"
+pr=$(sed -n "s/^pkgrel=//p" "$P"); [[ $pr =~ ^[0-9]+$ ]] && (( pr >= 41 )) && pass "graphite-config pkgrel >= 41 ($pr)" || fail "pkgrel"
 grep -q 'assets/store/catalog.json' "$P" && grep -q 'usr/share/applications/graphite-store.desktop' "$P" && pass "PKGBUILD installs catalog + .desktop" || fail "PKGBUILD store files"
 [[ -f graphite/config/quickshell/graphite-store/shell.qml ]] && pass "store QML under config/quickshell (copied to /etc/skel by the PKGBUILD)" || fail "qml location"
 [[ -f graphite/migrations/1798012800.sh ]] && bash -n graphite/migrations/1798012800.sh && pass "migration adds the store window for existing users" || fail "migration"

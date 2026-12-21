@@ -16,5 +16,10 @@ networkmanager
 nano
 vim
 man-db
+cups
+nss-mdns
+avahi
+fprintd
+sbctl
 os-prober
 ntfs-3g
