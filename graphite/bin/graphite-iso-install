@@ -713,9 +713,11 @@ else
   log "hyprland $hv from the install image"
   if [[ $PROFILE == desktop && ${DESKTOP_SKIPPED:-0} == 1 ]]; then
     # files were not copied; drop the same packages -Rns would remove from the local db (no scriptlets:
-    # the network desktop install never had them)
+    # the network desktop install never had them). Not -Rns: -n (--nosave) is rejected together with
+    # --dbonly ("invalid option: '--nosave' and '--dbonly' may not be used together"); -n only decides
+    # whether backup/config files are kept, which --dbonly never touches, and -Rs removes the same set.
     log "desktop profile: dropping the gaming and developer packages from the package database"
-    achroot "$MNT" pacman -Rns --dbonly --noscriptlet --noconfirm graphite-gaming graphite-dev >/dev/null || die "could not remove graphite-gaming/graphite-dev"
+    achroot "$MNT" pacman -Rs --dbonly --noscriptlet --noconfirm graphite-gaming graphite-dev >/dev/null || die "could not remove graphite-gaming/graphite-dev"
     while IFS= read -r p; do [[ -n $p ]] && rm -f -- "$MNT/$p"; done < "$IMAGE_DIR/desktop-exclude.txt"
     while IFS= read -r p; do [[ -n $p ]] && rmdir -- "$MNT/$p" 2>/dev/null; done < "$IMAGE_DIR/desktop-dirs.txt"
     true

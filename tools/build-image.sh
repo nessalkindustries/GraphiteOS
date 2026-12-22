@@ -66,7 +66,7 @@ missing=$(pacman -r "$ROOT" -Qkq 2>/dev/null || true)
 echo "== image: pacman -Qk clean ($(wc -l < "$OUTDIR/packages.txt") packages)"
 # --profile desktop: files owned only by graphite-gaming/graphite-dev and the dependencies -Rns would
 # remove with them. The installer skips them while copying, then drops those packages from the
-# local db (pacman -Rns --dbonly): same result as copying everything and removing them (run 7: 81 s).
+# local db (pacman -Rs --dbonly): same result as copying everything and removing them (run 7: 81 s).
 mapfile -t DESK < <(pacman -r "$ROOT" -Rsp --print-format '%n' graphite-gaming graphite-dev)
 ((${#DESK[@]})) || { echo "build-image.sh: could not resolve the desktop-profile removal set" >&2; exit 1; }
 printf '%s\n' "${DESK[@]}" > "$OUTDIR/desktop-remove.txt"
