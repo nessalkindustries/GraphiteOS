@@ -142,6 +142,12 @@ grub_snapshots_ok() {
   [ -x /etc/grub.d/41_snapshots-btrfs ] || return 1
   grep -qs 'grub-btrfs.cfg' /boot/grub/grub.cfg || grep -qs 'snapshots' /boot/grub/grub.cfg
 }
+# Snapshot number from "snapper create --print-number" output: the last line that is only digits
+# (after dropping CR and surrounding blanks), so stray blank lines, notices or CR do not hide it.
+# Prints nothing when there is no such line.
+snap_number() {
+  tr -d '\r' | awk '{ gsub(/^[[:space:]]+|[[:space:]]+$/, ""); if ($0 ~ /^[0-9]+$/) n = $0 } END { if (n != "") print n }'
+}
 EOF
 }
 
@@ -208,8 +214,14 @@ if [ ! -f "$STATE" ]; then
   info "phase 3a: create labelled snapshot + canary, break the canary, roll back"
   printf 'good\n' > "$CANARY"
   chk "canary marker created ($CANARY=good)" '[ "$(cat "$CANARY")" = good ]'
-  n=$(snapper -c root create -c number -t single -d "graphite-e2e pre-snapshot" 2>/tmp/e2e-snap.err); rc=$?
+  # --print-number (-p): without it snapper create prints nothing, so the number was lost (rc=0, #?)
+  out=$(snapper -c root create --print-number -c number -t single -d "graphite-e2e pre-snapshot" 2>/tmp/e2e-snap.err); rc=$?
+  n=$(printf '%s\n' "$out" | snap_number)
   chk "labelled Snapper pre-snapshot created (rc=$rc, #${n:-?})" "[ $rc -eq 0 ] && [[ $n =~ ^[0-9]+$ ]]"
+  if [ "$rc" -ne 0 ] || ! [[ $n =~ ^[0-9]+$ ]]; then
+    printf 'E2E: snapper create stdout: %s\n' "$(printf '%s' "$out" | tr -d '\r' | tr '\n' '|')"
+    sed 's/^/E2E: snapper create stderr | /' /tmp/e2e-snap.err 2>/dev/null || true
+  fi
   if ! [[ $n =~ ^[0-9]+$ ]]; then echo "E2E-PHASE3: DONE"; sync; systemctl poweroff; sleep 60; exit 0; fi
   echo "$n" > "$STATE"
   chk "snapshot #$n is listed by snapper with its description" 'snapper -c root list | grep -F "graphite-e2e pre-snapshot"'
@@ -241,8 +253,8 @@ if [ ! -f "$STATE" ]; then
   exit 0
 fi
 
-n=$(cat "$STATE")
-info "phase 3b: after rollback to #$n and reboot"
+n=$(snap_number < "$STATE")
+info "phase 3b: after rollback to #${n:-?} and reboot"
 chk "booted the installed root (not a GRUB snapshot boot)" '! grep -q "@snapshots/" /proc/cmdline'
 chk "canary restored to good after rollback + reboot" '[ "$(cat "$CANARY" 2>/dev/null)" = good ]'
 chk "breakage file is gone after rollback + reboot" '[ ! -e /etc/graphite-e2e-broken ]'

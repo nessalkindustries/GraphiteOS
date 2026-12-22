@@ -20,8 +20,45 @@ grep -q 'graphite-agent-model graphite-agent-voice-model graphite-gaming' tools/
 grep -q 'already in the install image' graphite/bin/graphite-iso-install && ok "installer skips the ISO-repo model install when the image has them" || bad "installer re-installs the models"
 grep -q 'pacman -r "$ROOT" -Qkq' tools/build-image.sh && ok "image build fails if pacman -Qk finds missing files" || bad "no pacman -Qk gate in the image build"
 grep -q "uncompressed@name(graphite-root.sfs)" build.sh && ok "live squashfs stores the image uncompressed (no 10 h xz pass)" || bad "image still xz-compressed twice"
-grep -q -- '-exclude-file /tmp/graphite-desktop-exclude' graphite/bin/graphite-iso-install && grep -q 'pacman -Rns --dbonly --noscriptlet' graphite/bin/graphite-iso-install && ok "desktop profile: gaming/dev files skipped at copy, db entries dropped" || bad "desktop profile path"
+grep -q -- '-exclude-file /tmp/graphite-desktop-exclude' graphite/bin/graphite-iso-install && grep -q 'pacman -Rs --dbonly --noscriptlet' graphite/bin/graphite-iso-install && ok "desktop profile: gaming/dev files skipped at copy, db entries dropped" || bad "desktop profile path"
 grep -q "mkinitcpio -p" graphite/bin/graphite-iso-install && grep -q 'for p in /etc/mkinitcpio.d/\*.preset' graphite/bin/graphite-iso-install && ok "initramfs: every preset, in parallel, one chroot" || bad "mkinitcpio parallel"
+
+# 1b. desktop profile trimming: pacman rejects --nosave (-n) together with --dbonly
+# ("invalid option: '--nosave' and '--dbonly' may not be used together"), which broke the live
+# QEMU E2E --profile desktop install at step 8/12. Check every pacman removal in the installer.
+pac_conflict=$(python3 - "$I" <<'PY'
+import re, shlex, sys
+bad = []
+for no, line in enumerate(open(sys.argv[1]), 1):
+    code = line.split("#", 1)[0] if not line.lstrip().startswith("#") else ""
+    for seg in re.split(r"\|\||&&|[;|]", code):
+        try:
+            toks = shlex.split(seg)
+        except ValueError:
+            toks = seg.split()
+        if "pacman" not in toks:
+            continue
+        args = toks[toks.index("pacman") + 1:]
+        remove = dbonly = nosave = False
+        for a in args:
+            if a == "--remove":
+                remove = True
+            elif a == "--dbonly":
+                dbonly = True
+            elif a == "--nosave":
+                nosave = True
+            elif re.fullmatch(r"-[A-Za-z]+", a):
+                remove = remove or "R" in a
+                nosave = nosave or "n" in a
+        if remove and dbonly and nosave:
+            bad.append(f"line {no}: {line.strip()}")
+print("\n".join(bad))
+PY
+)
+[[ -z $pac_conflict ]] && ok "graphite-iso-install: no pacman removal combines --nosave (-n) with --dbonly" || bad "pacman --nosave + --dbonly (rejected by pacman): $pac_conflict"
+trim=$(grep -E '^[[:space:]]*achroot "\$MNT" pacman -R[^|]*graphite-gaming graphite-dev' "$I" | grep -- '--dbonly' | sed 's/^[[:space:]]*//')
+[[ $trim == 'achroot "$MNT" pacman -Rs --dbonly --noscriptlet --noconfirm graphite-gaming graphite-dev >/dev/null || die "could not remove graphite-gaming/graphite-dev"' ]] && ok "desktop profile: db-only trim is 'pacman -Rs --dbonly --noscriptlet --noconfirm graphite-gaming graphite-dev'" || bad "desktop profile db-only trim command: '$trim'"
+[[ $(grep -cE 'pacman -Rns --noconfirm graphite-gaming graphite-dev' "$I") -eq 1 ]] && ok "desktop profile fallback (files copied) still removes with 'pacman -Rns'" || bad "desktop profile fallback removal changed"
 
 # 2. image build strips per-machine secrets and IDs
 R=$T/root; mkdir -p "$R"/{etc/pacman.d/gnupg,etc/nvme,etc/iscsi,etc/ssh,var/cache/pacman/pkg,var/lib/pacman/sync,var/log,var/cache/ldconfig,var/lib/systemd,boot,home/x,root,usr/bin}

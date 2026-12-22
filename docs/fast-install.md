@@ -53,7 +53,7 @@ The installer prints `GRAPHITE-INSTALL-TIMING: method=... total=Ns steps 1:Ns 2:
 - Step 8: run 7 spent about 245 s installing the model packages from the ISO repo (signature check and
   unpack of 1.4 GB) and 81 s removing gaming/dev for --profile desktop. The models now come with the
   image, and the desktop profile skips those files while copying (desktop-exclude.txt, built with the
-  image), then drops the packages from the local db (pacman -Rns --dbonly).
+  image), then drops the packages from the local db (pacman -Rs --dbonly).
 - Step 10: one mkinitcpio per kernel preset, in parallel (same presets and HOOKS as mkinitcpio -P).
 - Squashfs: zstd level 19 with 1 MiB blocks. zstd unpacks at about the same speed at every level, so a
   high level only costs build time. The live squashfs stores the image uncompressed

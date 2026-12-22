@@ -207,5 +207,29 @@ if eval "$(sed -n "s/^chk \"[^\"]*\" '\(.*\)'$/\1/p" <<<"$line")"; then pass "ph
 dj='nope'
 if eval "$(sed -n "s/^chk \"[^\"]*\" '\(.*\)'$/\1/p" <<<"$line")"; then fail "phase 2 diagnose JSON assertion accepts garbage"; else pass "phase 2 diagnose JSON assertion rejects garbage"; fi
 
+# ---- phase 3 snapshot-number capture (live QEMU run: "FAIL labelled Snapper pre-snapshot created (rc=0, #?)")
+# snapper create prints the new number only with --print-number/-p; without it stdout is empty.
+check "phase 3 asks snapper to print the snapshot number (--print-number/-p)" 'grep -Eq "snapper -c root create (--print-number|-p) " "$P3"'
+check "phase 3 reads the snapshot number through snap_number" 'grep -q "| snap_number)" "$P3"'
+check "phase 3 logs snapper stdout/stderr when the snapshot number is missing" 'grep -q "snapper create stdout:" "$P3" && grep -q "snapper create stderr" "$P3"'
+check "phase 3b reads the saved snapshot number through snap_number" 'grep -q "snap_number < \"\$STATE\"" "$P3"'
+FN=$T/snap_number.sh
+sed -n '/^snap_number() {/,/^}/p' "$P3" > "$FN"
+check "generated phase 3 defines snap_number" '[ -s "$FN" ]'
+sn() { printf '%b' "$1" | bash -c "source '$FN'; snap_number"; }
+snap_case() { # desc, input (printf %b), expected
+  local got; got=$(sn "$2")
+  if [[ $got == "$3" ]]; then pass "snap_number: $1 -> '${3:-<empty>}'"; else fail "snap_number: $1 -> got '$got', want '$3'"; fi
+}
+snap_case "plain number (snapper --print-number)" '7\n' 7
+snap_case "no trailing newline" '7' 7
+snap_case "CRLF line ending" '7\r\n' 7
+snap_case "surrounding blanks" '  12 \n' 12
+snap_case "leading blank line" '\n5\n' 5
+snap_case "trailing blank lines" '5\n\n\n' 5
+snap_case "notice line before the number" 'Creating snapshot...\n9\n' 9
+snap_case "the empty stdout of create without --print-number" '' ''
+snap_case "non-numeric output only" 'IO error.\n' ''
+
 echo "e2e-install-rollback-check ok=$ok fails=$fails"
 exit $((fails > 0))
