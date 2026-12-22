@@ -231,5 +231,25 @@ snap_case "notice line before the number" 'Creating snapshot...\n9\n' 9
 snap_case "the empty stdout of create without --print-number" '' ''
 snap_case "non-numeric output only" 'IO error.\n' ''
 
+# ---- phase 3a/3b marker must survive the rollback (live QEMU run: after the rollback reboot the
+# guest printed "phase 3a" again, so phase 3 ended "FAIL (0 failed, 26 passed)" without 3b).
+# /var/lib is on @, which graphite rollback replaces with a copy of the pre-snapshot; /.snapshots
+# is the separate @snapshots subvolume.
+check "phase 3 marker is not stored on the rolled-back root (/var/lib)" '! grep -q "^STATE=/var/lib/" "$P3"'
+check "phase 3 marker lives on /.snapshots (@snapshots, untouched by rollback)" 'grep -qx "STATE_DIR=/.snapshots" "$P3" && grep -qx '\''STATE=$STATE_DIR/graphite-e2e-state'\'' "$P3"'
+check "phase 3a only writes the marker when /.snapshots is a mountpoint" 'grep -q '\''mountpoint -q "$STATE_DIR" && printf'\'' "$P3"'
+check "phase 3a reports a failed marker check when the marker cannot be saved" 'grep -q "E2E-CHECK: FAIL phase marker saved outside the rolled-back root" "$P3"'
+check "installer keeps /.snapshots on its own subvolume @snapshots" 'grep -q "subvol=@snapshots" graphite/bin/graphite-iso-install'
+check "graphite rollback only renames/replaces the @ subvolume" 'grep -q '\''mv "$top/@" "$top/@.before-rollback-'\'' graphite/bin/graphite && ! grep -Eq "(mv|btrfs subvolume (delete|snapshot)).*@snapshots" graphite/bin/graphite'
+# behavioural simulation: model @ as a directory that rollback restores from a snapshot copy
+SIM=$T/sim; mkdir -p "$SIM/@/var/lib" "$SIM/@snapshots"
+printf 'good\n' > "$SIM/@/var/lib/graphite-e2e-canary"
+cp -a "$SIM/@" "$SIM/presnap"                       # snapper pre-snapshot of @
+printf '1\n' > "$SIM/@/var/lib/graphite-e2e-state"   # old harness: marker on @ after the snapshot
+printf '1\n' > "$SIM/@snapshots/graphite-e2e-state"  # new harness: marker on @snapshots
+mv "$SIM/@" "$SIM/@.before-rollback-sim" && cp -a "$SIM/presnap" "$SIM/@"   # graphite rollback
+check "simulation: old marker on /var/lib is lost after rollback (bug reproduced)" '[ ! -f "$SIM/@/var/lib/graphite-e2e-state" ]'
+check "simulation: marker on /.snapshots survives rollback (phase 3b runs)" '[ "$(cat "$SIM/@snapshots/graphite-e2e-state" 2>/dev/null)" = 1 ]'
+
 echo "e2e-install-rollback-check ok=$ok fails=$fails"
 exit $((fails > 0))

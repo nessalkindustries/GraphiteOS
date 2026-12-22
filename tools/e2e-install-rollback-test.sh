@@ -206,7 +206,13 @@ EOF
 CANARY=$CANARY
 EOF
   cat <<'EOF'
-STATE=/var/lib/graphite-e2e-state
+# The phase 3a/3b marker must survive "graphite rollback", which replaces @ with a copy of the
+# pre-snapshot. /var/lib lives on @, so a marker there was written after the snapshot and then
+# rolled away; the boot after the rollback found no marker and ran 3a again instead of the 3b
+# post-reboot checks (live run: "phase 3: FAIL (0 failed, 26 passed)"). /.snapshots is the separate
+# top-level subvolume @snapshots, which rollback never touches, so keep the marker there.
+STATE_DIR=/.snapshots
+STATE=$STATE_DIR/graphite-e2e-state
 TOP=$(mktemp -d)
 top_mount() { mount -o subvolid=5 "$(findmnt -no SOURCE / | sed 's/\[.*\]//')" "$TOP"; }
 
@@ -223,7 +229,12 @@ if [ ! -f "$STATE" ]; then
     sed 's/^/E2E: snapper create stderr | /' /tmp/e2e-snap.err 2>/dev/null || true
   fi
   if ! [[ $n =~ ^[0-9]+$ ]]; then echo "E2E-PHASE3: DONE"; sync; systemctl poweroff; sleep 60; exit 0; fi
-  echo "$n" > "$STATE"
+  # marker on @snapshots (outside @), so it is still there after the rollback + reboot
+  if mountpoint -q "$STATE_DIR" && printf '%s\n' "$n" > "$STATE"; then
+    chk "phase marker saved outside the rolled-back root ($STATE)" '[ -s "$STATE" ]'
+  else
+    echo "E2E-CHECK: FAIL phase marker saved outside the rolled-back root ($STATE; $STATE_DIR mounted: $(mountpoint -q "$STATE_DIR" && echo yes || echo no))"
+  fi
   chk "snapshot #$n is listed by snapper with its description" 'snapper -c root list | grep -F "graphite-e2e pre-snapshot"'
   /etc/grub.d/41_snapshots-btrfs >/dev/null 2>&1 || true
   chk "GRUB snapshot menu lists snapshots" 'grep -qs "@snapshots/" /boot/grub/grub-btrfs.cfg'
