@@ -1,15 +1,15 @@
 #!/usr/bin/env python3
-"""Generate the Graphite wallpapers (2560x1440, deterministic) from theme palettes.
+"""Generate the Nessalk wallpapers (2560x1440, deterministic) from theme palettes.
 
-Usage: tools/make-wallpaper.py            -> every graphite/themes/*/colors.toml
+Usage: tools/make-wallpaper.py            -> every nessalk/themes/*/colors.toml
        tools/make-wallpaper.py THEME_DIR  -> one theme
-Writes graphite/assets/backgrounds/<theme>.png (+ graphite.png = default theme).
+Writes nessalk/assets/backgrounds/<theme>.png (+ nessalk.png = default theme).
 """
 import glob, os, random, re, shutil, sys
 from PIL import Image, ImageDraw, ImageFilter, ImageFont
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-OUT = os.path.join(ROOT, "graphite", "assets", "backgrounds")
+OUT = os.path.join(ROOT, "nessalk", "assets", "backgrounds")
 W, H = 2560, 1440
 
 def palette(d):
@@ -54,12 +54,12 @@ def render(theme_dir):
         font = ImageFont.truetype("/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf", 44)
     except OSError:
         font = ImageFont.load_default()
-    ImageDraw.Draw(img).text((300, H - 150), "graphite", font=font, fill=mix(bg, fg, 0.38))
+    ImageDraw.Draw(img).text((300, H - 150), "nessalk", font=font, fill=mix(bg, fg, 0.38))
     os.makedirs(OUT, exist_ok=True)
     out = os.path.join(OUT, f"{name}.png"); img.save(out, optimize=True); print(out)
-    if name == "graphite-teal":
-        shutil.copy(out, os.path.join(OUT, "graphite.png"))
+    if name == "nessalk-teal":
+        shutil.copy(out, os.path.join(OUT, "nessalk.png"))
 
-dirs = sys.argv[1:] or sorted(glob.glob(os.path.join(ROOT, "graphite", "themes", "*")))
+dirs = sys.argv[1:] or sorted(glob.glob(os.path.join(ROOT, "nessalk", "themes", "*")))
 for t in dirs:
     render(t)

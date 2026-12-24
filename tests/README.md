@@ -1,6 +1,6 @@
-# Graphite test harness
+# Nessalk test harness
 
-`tests/qemu-install.py` is the QEMU install harness: it boots a Graphite ISO,
+`tests/qemu-install.py` is the QEMU install harness: it boots a Nessalk ISO,
 does an unattended LUKS2 + Btrfs install, runs `tests/selftest.sh` on the
 installed disk, then a desktop smoke boot (`tests/smoke.sh`).
 
@@ -22,13 +22,13 @@ installed disk, then a desktop smoke boot (`tests/smoke.sh`).
 Pick check groups with `--checks`, for example:
 
 ```sh
-tests/qemu-install.py out/graphite-2026.11.12-x86_64.iso \
+tests/qemu-install.py out/nessalk-2026.11.12-x86_64.iso \
     --profile quick --checks agent,repo,update,desktop
 ```
 
 Known groups:
 
-- **Selftest:** `core` (always included on a quick run: `common_checks`), `repo` (already part of `common_checks`; listed so callers can name it), `update` (`graphite update` and `pacman -Syu`, about 8 minutes on TCG — opt-in for quick).
+- **Selftest:** `core` (always included on a quick run: `common_checks`), `repo` (already part of `common_checks`; listed so callers can name it), `update` (`nessalk update` and `pacman -Syu`, about 8 minutes on TCG — opt-in for quick).
 - **Smoke (default quick):** `desktop` (session core: Hyprland through notifications).
 - **Smoke (opt-in):** `agent`, `theme`, `control`, `bar-optout`, `settings`, `gpu`, `audio`, `perf`, `gamescope`, `obs`, `sync`, `theme-store`, `apps`, `installer`.
 
@@ -39,32 +39,32 @@ Default for `--profile quick` is `core,desktop,repo`. The `desktop` and `full` p
 Pass the last good ISO and one or more locally built `.pkg.tar.zst` files:
 
 ```sh
-tests/qemu-install.py /path/to/graphite-2026.11.12-x86_64.iso \
+tests/qemu-install.py /path/to/nessalk-2026.11.12-x86_64.iso \
     --profile quick \
-    --packages ./graphite-config-0.3.0-31-any.pkg.tar.zst
+    --packages ./nessalk-config-0.3.0-31-any.pkg.tar.zst
 ```
 
 `--packages` can be repeated or comma-separated. A companion `.sig` next to a package is copied if present.
 
 What happens:
 
-1. The harness serves the files under `test-packages/` only (never under the harness `[graphite]` tree at `repo/`).
-2. After `graphite-iso-install` returns, `tests/autoinstall.sh` remounts the new disk and runs a generated `inject-packages.sh --from-live` (`pacman --sysroot /mnt -U`). If that misses, selftest stage 1 retries on first boot.
-3. Packages land in `/var/lib/graphite/harness-test-packages` and are installed with `pacman -U`. A marker at `/var/lib/graphite/harness-injected-packages` records them as **TEST-ONLY**.
-4. The inject script never calls `repo-add`, never writes `/var/lib/graphite/repo`, and never talks to a published remote. Unsigned test packages are accepted because `LocalFileSigLevel` is `Optional`. These packages must not be published.
+1. The harness serves the files under `test-packages/` only (never under the harness `[nessalk]` tree at `repo/`).
+2. After `nessalk-iso-install` returns, `tests/autoinstall.sh` remounts the new disk and runs a generated `inject-packages.sh --from-live` (`pacman --sysroot /mnt -U`). If that misses, selftest stage 1 retries on first boot.
+3. Packages land in `/var/lib/nessalk/harness-test-packages` and are installed with `pacman -U`. A marker at `/var/lib/nessalk/harness-injected-packages` records them as **TEST-ONLY**.
+4. The inject script never calls `repo-add`, never writes `/var/lib/nessalk/repo`, and never talks to a published remote. Unsigned test packages are accepted because `LocalFileSigLevel` is `Optional`. These packages must not be published.
 
-`GRAPHITE_HARNESS_SMOKE_PRE` is only for `--smoke-only` and is not a substitute for `--packages`.
+`NESSALK_HARNESS_SMOKE_PRE` is only for `--smoke-only` and is not a substitute for `--packages`.
 
 ## Expected run times (TCG, s17, America/Toronto)
 
-From the 2026-11-11 s17 run on this box (ISO `graphite-2026.11.12-x86_64.iso`, commit `de7b1d8`):
+From the 2026-11-11 s17 run on this box (ISO `nessalk-2026.11.12-x86_64.iso`, commit `de7b1d8`):
 
 | Phase | When (America/Toronto) | Duration |
 |---|---|---|
 | VM start → live checks | 19:34:26 – 19:41 | ~7 min |
-| Install (`GRAPHITE-INSTALL: OK`) | 19:41 – 20:12:52 | **2305 s** (~38 min) TCG |
+| Install (`NESSALK-INSTALL: OK`) | 19:41 – 20:12:52 | **2305 s** (~38 min) TCG |
 | STAGE1 begin → `common_checks` / repo | 20:13:46 – 20:14:10 | ~24 s |
-| `graphite update` | 20:14:10 – 20:22:36 | ~8 min |
+| `nessalk update` | 20:14:10 – 20:22:36 | ~8 min |
 | STAGE1 done → STAGE4 `ALL DONE` | 20:23:07 – 20:26:49 | ~4 min (extra boots) |
 | Smoke: Hyprland through GL | 20:30:47 – 20:34 | ~4 min |
 | Smoke: through notifications | 20:30:47 – 20:45 | ~15 min (includes theme switches) |
@@ -83,25 +83,25 @@ Run these on the host; they do not boot a VM or build an ISO:
 ```sh
 tests/harness-check.sh          # argument parsing, check groups, package-injection script
 tests/docker-group-check.sh     # installer adds the docker group only with --docker-group; keeps existing members
-tests/agent-check.sh            # graphite-agent unit tests
-tests/update-snapshot-check.sh  # graphite update stops when the pre-update snapshot fails; --allow-no-snapshot overrides
-tests/update-preflight-check.sh # graphite update stops on a pacman lock or low free space on / or /boot, before snapshot and pacman
+tests/agent-check.sh            # nessalk-agent unit tests
+tests/update-snapshot-check.sh  # nessalk update stops when the pre-update snapshot fails; --allow-no-snapshot overrides
+tests/update-preflight-check.sh # nessalk update stops on a pacman lock or low free space on / or /boot, before snapshot and pacman
 tests/update-recovery-check.sh  # a failed pacman -Syu prints the snapshot's rollback command and skips migrations
-tests/repo-sync-pair-check.sh   # [graphite] db+sig pair / mixed-pair workaround
+tests/repo-sync-pair-check.sh   # [nessalk] db+sig pair / mixed-pair workaround
 tests/iso-sign-check.sh         # ISO checksum signing + verification with throwaway keys (no VM, no real key)
 tests/chroot-build-check.sh      # real makepkg build in an Arch chroot (integration part runs only if the chroot exists)
 tests/agent-helper-check.sh     # agent helper: protected + official-repo checks on dependencies, reinstall and remove (stubbed pacman)
-tests/doctor-check.sh            # graphite doctor signature / disk / NVIDIA / sshd / sudo-password / agent-polkit checks (stubbed system)
+tests/doctor-check.sh            # nessalk doctor signature / disk / NVIDIA / sshd / sudo-password / agent-polkit checks (stubbed system)
 tests/selftest-nounset-check.sh # selftest common_checks runs under set -u; remote_update_checks only after pre is set
 tests/selftest-remote-check.sh   # selftest remote-update checks: nothing newer = skip, newer must be pulled (stubbed pacman)
 tests/gpu-check.sh               # NVIDIA driver choice by GPU generation, per-kernel plan, installer guard (lspci fixtures, no GPU)
 tests/publish-check.sh          # publish / promote / record-tested against a local dir (no R2, no VM)
 tests/live-iso-check.sh         # live ISO lockdown: SSH/docker off, no empty/root password login, sudo scope
 tests/hw-matrix-check.sh        # docs/hardware-matrix.md: known statuses only; verified rows need real-hardware evidence
-tests/siglevel-check.sh         # [graphite] repo: signed -> SigLevel Required; unsigned only with the explicit dev exception
+tests/siglevel-check.sh         # [nessalk] repo: signed -> SigLevel Required; unsigned only with the explicit dev exception
 tests/finish-umount-check.sh    # installer last step: kills leftover chrooted helpers and retries umount instead of failing "target is busy"
 ```
 
 ## Other flags
 
-`--keep-disk`, `--smoke-only`, `--no-smoke`, `--secureboot`, `--sb-only`, `--overlay-secureboot`, `--overlay-installer`, and `--patch-selftest` are unchanged. `GRAPHITE_HARNESS_OUT` and `GRAPHITE_HARNESS_PORT` still override the output directory and HTTP port. `GRAPHITE_HARNESS_REPO` / `GRAPHITE_HARNESS_REPO_NEXT` still serve a signed `[graphite]` repo to the guest (separate from TEST-ONLY `--packages`).
+`--keep-disk`, `--smoke-only`, `--no-smoke`, `--secureboot`, `--sb-only`, `--overlay-secureboot`, `--overlay-installer`, and `--patch-selftest` are unchanged. `NESSALK_HARNESS_OUT` and `NESSALK_HARNESS_PORT` still override the output directory and HTTP port. `NESSALK_HARNESS_REPO` / `NESSALK_HARNESS_REPO_NEXT` still serve a signed `[nessalk]` repo to the guest (separate from TEST-ONLY `--packages`).

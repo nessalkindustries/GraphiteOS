@@ -1,33 +1,33 @@
 #!/usr/bin/env python3
 """Plymouth + LUKS + SDDM check on the installed harness disk (out/harness/disk.qcow2).
-1) live ISO runs tests/patch-rice.sh: rice packages, migration, `graphite splash on`, no serial console
+1) live ISO runs tests/patch-rice.sh: rice packages, migration, `nessalk splash on`, no serial console
 2) installed disk boots like real hardware: screendumps of the splash and the LUKS prompt,
    the passphrase is typed with QEMU sendkey, then the SDDM greeter is captured.
 Usage: tests/plymouth-check.py [ISO]"""
 import glob, http.server, os, re, shutil, socket, socketserver, subprocess, sys, threading, time
 from PIL import Image
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-ISO = next((a for a in sys.argv[1:] if a.endswith(".iso")), None) or max(glob.glob(os.path.join(ROOT, "out", "graphite-2*.iso")), key=os.path.getmtime)
+ISO = next((a for a in sys.argv[1:] if a.endswith(".iso")), None) or max(glob.glob(os.path.join(ROOT, "out", "nessalk-2*.iso")), key=os.path.getmtime)
 H = os.path.join(ROOT, "out", "harness"); OUT = os.path.join(ROOT, "out", "rice"); os.makedirs(OUT, exist_ok=True)
 DISK, VARS = os.path.join(H, "disk.qcow2"), os.path.join(H, "ovmf_vars.fd")
-PORT, LUKS = 8765, "graphite-luks"
+PORT, LUKS = 8765, "nessalk-luks"
 res = open(os.path.join(OUT, "plymouth-result.txt"), "w")
 def note(m):
     l = time.strftime("%H:%M:%S ") + m; print(l, flush=True); res.write(l + "\n"); res.flush()
 www = os.path.join(OUT, "pwww"); shutil.rmtree(www, ignore_errors=True); os.makedirs(os.path.join(www, "repo"))
 host = f"http://10.0.2.2:{PORT}"
 open(os.path.join(www, "patch-rice.sh"), "w").write(open(os.path.join(ROOT, "tests", "patch-rice.sh")).read().replace("@HOST@", host))
-repo = os.path.join(ROOT, "out", "graphite-repo"); files = sorted(f for f in os.listdir(repo) if not os.path.isdir(os.path.join(repo, f)))
+repo = os.path.join(ROOT, "out", "nessalk-repo"); files = sorted(f for f in os.listdir(repo) if not os.path.isdir(os.path.join(repo, f)))
 for f in files: shutil.copy(os.path.join(repo, f), os.path.join(www, "repo", f), follow_symlinks=True)
 open(os.path.join(www, "repo", "index.txt"), "w").write("\n".join(files) + "\n")
-os.symlink("/var/cache/graphite-pkg", os.path.join(www, "pkg"))
+os.symlink("/var/cache/nessalk-pkg", os.path.join(www, "pkg"))
 class Q(http.server.SimpleHTTPRequestHandler):
     def __init__(s, *a, **k): super().__init__(*a, directory=www, **k)
     def log_message(s, *a): pass
 socketserver.ThreadingTCPServer.allow_reuse_address = True
 srv = socketserver.ThreadingTCPServer(("0.0.0.0", PORT), Q); threading.Thread(target=srv.serve_forever, daemon=True).start()
 kd = os.path.join(OUT, "kernel"); os.makedirs(kd, exist_ok=True)
-subprocess.run(["7z", "e", "-y", f"-o{kd}", ISO, "graphite/boot/x86_64/vmlinuz-linux", "graphite/boot/x86_64/initramfs-linux.img"], check=True, stdout=subprocess.DEVNULL)
+subprocess.run(["7z", "e", "-y", f"-o{kd}", ISO, "nessalk/boot/x86_64/vmlinuz-linux", "nessalk/boot/x86_64/initramfs-linux.img"], check=True, stdout=subprocess.DEVNULL)
 label = subprocess.run(["sh", "-c", f"dd if='{ISO}' bs=1 skip=32808 count=32 2>/dev/null"], capture_output=True).stdout.decode().strip()
 base = ["qemu-system-x86_64", "-machine", "q35", "-accel", "tcg,thread=multi", "-cpu", "max", "-m", "6144", "-smp", "4",
         "-drive", "if=pflash,format=raw,readonly=on,file=/usr/share/OVMF/OVMF_CODE_4M.fd", "-drive", f"if=pflash,format=raw,file={VARS}",
@@ -39,8 +39,8 @@ if "--skip-patch" in sys.argv:
     note("patch skipped (disk already patched)")
 else:
   p = subprocess.run(base + ["-kernel", f"{kd}/vmlinuz-linux", "-initrd", f"{kd}/initramfs-linux.img", "-cdrom", ISO, "-serial", "stdio",
-       "-append", f"archisobasedir=graphite archisolabel={label} console=tty0 console=ttyS0,115200 graphite.tz=America/Toronto "
-                  f"systemd.mask=sddm.service graphite.autorun={host}/patch-rice.sh"], capture_output=True, timeout=3600)
+       "-append", f"archisobasedir=nessalk archisolabel={label} console=tty0 console=ttyS0,115200 nessalk.tz=America/Toronto "
+                  f"systemd.mask=sddm.service nessalk.autorun={host}/patch-rice.sh"], capture_output=True, timeout=3600)
   out = p.stdout.decode(errors="replace"); open(os.path.join(OUT, "patch-rice.log"), "w").write(out)
   for l in re.findall(r"(PATCH-RICE:[^\r\n]*|theme: [^\r\n]*|hook: [^\r\n]*|cmdline: [^\r\n]*|/etc/mkinitcpio.conf:HOOKS[^\r\n]*|/etc/default/grub:GRUB_CMDLINE[^\r\n]*)", out):
       note(l.strip())
@@ -57,7 +57,7 @@ def grab(name):
     ppm = os.path.join(OUT, name + ".ppm"); mon(f"screendump {ppm}"); time.sleep(2.5)
     im = Image.open(ppm).convert("RGB"); os.remove(ppm); return im
 def splashlike(im):
-    # mostly Graphite background (#18191c) plus some teal pixels = our splash
+    # mostly Nessalk background (#18191c) plus some teal pixels = our splash
     sm = im.resize((160, 90)); px = list(sm.getdata())
     bg = sum(1 for r, g, b in px if abs(r - 24) < 8 and abs(g - 25) < 8 and abs(b - 28) < 8)
     teal = sum(1 for r, g, b in px if g > 150 and b > 150 and r < 140)

@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Version=1.0
+Name=Welcome to Nessalk
+Comment=Opens the Welcome wizard at login until it is finished or turned off
+Exec=nessalk-welcome --autostart
+Icon=nessalkos
+Terminal=false
+X-GNOME-Autostart-enabled=true

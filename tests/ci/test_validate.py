@@ -4,7 +4,7 @@ import tempfile
 import unittest
 from validate import digest, source_status, vm_status
 
-GOOD = '12:00:00 HARNESS-CHECK: PASS live network is off for the install\n12:00:00 GRAPHITE-INSTALL-TIMING: method=image total=120s steps 1:1s\n12:00:01 RESULT: PASS (all-done=True, failures=0)\n'
+GOOD = '12:00:00 HARNESS-CHECK: PASS live network is off for the install\n12:00:00 NESSALK-INSTALL-TIMING: method=image total=120s steps 1:1s\n12:00:01 RESULT: PASS (all-done=True, failures=0)\n'
 
 class Tests(unittest.TestCase):
     def test_source_pass(self): self.assertEqual(source_status(0, 'ok all'), 'PASS')
@@ -19,7 +19,7 @@ class Tests(unittest.TestCase):
     def test_vm_network(self): self.assertEqual(vm_status(0, GOOD.replace('method=image','method=network'), 'network'), 'PASS')
     def test_digest(self):
         with tempfile.TemporaryDirectory() as d:
-            p=Path(d)/'test'; p.write_bytes(b'Graphite')
-            self.assertEqual(digest(p), hashlib.sha256(b'Graphite').hexdigest())
+            p=Path(d)/'test'; p.write_bytes(b'Nessalk')
+            self.assertEqual(digest(p), hashlib.sha256(b'Nessalk').hexdigest())
 
 if __name__ == '__main__': unittest.main()

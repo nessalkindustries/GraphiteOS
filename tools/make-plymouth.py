@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
-"""Generate the Graphite Plymouth theme (two-step plugin) into graphite/assets/plymouth/graphite."""
+"""Generate the Nessalk Plymouth theme (two-step plugin) into nessalk/assets/plymouth/nessalk."""
 import math, os, sys
 from PIL import Image, ImageDraw, ImageFilter, ImageFont
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-OUT = os.path.join(ROOT, "graphite", "assets", "plymouth", "graphite")
+OUT = os.path.join(ROOT, "nessalk", "assets", "plymouth", "nessalk")
 os.makedirs(OUT, exist_ok=True)
 BG, FG, MUTED = (24, 25, 28), (215, 217, 221), (134, 138, 146)
 A1, A2 = (94, 234, 212), (56, 189, 248)
@@ -16,15 +16,15 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import design3_mark
 
 def logo(size):
-    """The GraphiteOS Design 3 eclipse-ribbon mark (tools/design3_mark.py)."""
+    """The NessalkOS Design 3 eclipse-ribbon mark (tools/design3_mark.py)."""
     return design3_mark.mark(size)
 
-# watermark: Design 3 mark above the GRAPHITE wordmark (Chakra Petch Bold, graphite/assets/fonts)
+# watermark: Design 3 mark above the NESSALK wordmark (Chakra Petch Bold, nessalk/assets/fonts)
 wm = Image.new("RGBA", (420, 230), (0, 0, 0, 0))
 wm.paste(logo(140), (140, 0), logo(140))
-font = ImageFont.truetype(os.path.join(ROOT, "graphite", "assets", "fonts", "ChakraPetch-Bold.ttf"), 44)
-d = ImageDraw.Draw(wm); tw = d.textlength("GRAPHITE", font=font)
-d.text(((420 - tw) / 2, 160), "GRAPHITE", font=font, fill=(230, 232, 236, 255))
+font = ImageFont.truetype(os.path.join(ROOT, "nessalk", "assets", "fonts", "ChakraPetch-Bold.ttf"), 44)
+d = ImageDraw.Draw(wm); tw = d.textlength("NESSALK", font=font)
+d.text(((420 - tw) / 2, 160), "NESSALK", font=font, fill=(230, 232, 236, 255))
 wm.save(os.path.join(OUT, "watermark.png"))
 
 # throbber: rotating gradient arc, 36 frames
@@ -52,15 +52,15 @@ lk.resize((28, 32), Image.LANCZOS).save(os.path.join(OUT, "lock.png"))
 cl = Image.new("RGBA", (120, 24), (0, 0, 0, 0)); ImageDraw.Draw(cl).text((0, 4), "Caps Lock", fill=(240, 198, 116, 255))
 cl.save(os.path.join(OUT, "capslock.png"))
 
-open(os.path.join(OUT, "graphite.plymouth"), "w").write("""[Plymouth Theme]
-Name=Graphite
-Description=Graphite boot splash (Design 3 logo)
+open(os.path.join(OUT, "nessalk.plymouth"), "w").write("""[Plymouth Theme]
+Name=Nessalk
+Description=Nessalk boot splash (Design 3 logo)
 ModuleName=two-step
 
 [two-step]
 Font=Inter 12
 TitleFont=Inter Light 24
-ImageDir=/usr/share/plymouth/themes/graphite
+ImageDir=/usr/share/plymouth/themes/nessalk
 DialogHorizontalAlignment=.5
 DialogVerticalAlignment=.62
 TitleHorizontalAlignment=.5

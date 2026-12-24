@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
-# Verify a downloaded Graphite ISO: (1) the public key has the fingerprint you expect,
+# Verify a downloaded Nessalk ISO: (1) the public key has the fingerprint you expect,
 # (2) the checksum file's detached signature is valid for that key, (3) the ISO matches the checksum.
-#   tools/verify-iso.sh --key graphite.pub graphite-2026.12.01-x86_64.iso.sha256 graphite-2026.12.01-x86_64.iso
+#   tools/verify-iso.sh --key nessalk.pub nessalk-2026.12.01-x86_64.iso.sha256 nessalk-2026.12.01-x86_64.iso
 # The signature must be next to the checksum file as <checksum file>.asc. Docs: docs/verify-iso.md.
-# --fpr FPR overrides the expected fingerprint (default: the Graphite release key below).
+# --fpr FPR overrides the expected fingerprint (default: the Nessalk release key below).
 set -euo pipefail
 EXPECT=ABF3C3CE7BF91BD33A68DF00B636FD2EE2B1C39E
 KEYFILE=""
@@ -13,7 +13,7 @@ while (($#)); do case $1 in
   -h|--help) sed -n '2,7p' "$0"; exit 0 ;;
   *) break ;;
 esac; done
-(($# == 2)) || { echo "usage: verify-iso.sh --key graphite.pub [--fpr FPR] CHECKSUM_FILE ISO" >&2; exit 2; }
+(($# == 2)) || { echo "usage: verify-iso.sh --key nessalk.pub [--fpr FPR] CHECKSUM_FILE ISO" >&2; exit 2; }
 SUMS=$1; ISO=$2; EXPECT=${EXPECT//[[:space:]]/}; EXPECT=${EXPECT^^}
 [[ -n $KEYFILE && -f $KEYFILE ]] || { echo "FAIL: give the public key with --key FILE" >&2; exit 2; }
 [[ -f $SUMS && -f $SUMS.asc ]] || { echo "FAIL: need $SUMS and $SUMS.asc" >&2; exit 2; }

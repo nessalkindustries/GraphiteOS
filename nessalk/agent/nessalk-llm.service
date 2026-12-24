@@ -1,0 +1,23 @@
+# Nessalk Agent local model: llama.cpp llama-server on 127.0.0.1:8081 only (never the network).
+# Not enabled at login (no [Install] section): `nessalk-agent` / the panel start it on demand,
+# `nessalk-agent unload` stops it and frees its RAM; it also drops the weights by itself after
+# 15 minutes idle. `nessalk-agent serve` picks the model (nessalk-agent-model's
+# /usr/share/nessalk-agent/models first, then ~/.local/share/nessalk-agent/models) and holds the
+# llama-server flags (127.0.0.1, -c 4096, --jinja --reasoning-budget 0, --no-repack).
+# It also requires an API key: a fresh random token per start in $XDG_RUNTIME_DIR/nessalk-llm/key
+# (0600, dir 0700) passed with --api-key-file, so other local users/processes can't use the model.
+# Extra flags, e.g. NESSALK_LLM_ARGS="-t 4", go in ~/.config/nessalk/agent.env.
+[Unit]
+Description=Nessalk Agent local model (llama.cpp, 127.0.0.1:8081)
+ConditionPathExists=|/usr/share/nessalk-agent/models/Qwen_Qwen3.5-2B-Q4_K_M.gguf
+ConditionPathExists=|%h/.local/share/nessalk-agent/models/Qwen_Qwen3.5-2B-Q4_K_M.gguf
+
+[Service]
+Environment=NESSALK_LLM_ARGS=
+EnvironmentFile=-%h/.config/nessalk/agent.env
+ExecStart=/usr/bin/nessalk-agent serve $NESSALK_LLM_ARGS
+# keep the desktop responsive on small CPUs while it answers
+Nice=10
+NoNewPrivileges=yes
+Restart=on-failure
+RestartSec=5

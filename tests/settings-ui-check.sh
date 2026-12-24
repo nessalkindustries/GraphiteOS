@@ -1,13 +1,13 @@
 #!/bin/bash
-# Milestone 3: Quickshell Settings UI. Exercises graphite-settings-backend (JSON + actions) with
-# mocked hyprctl, nmcli, bluetoothctl, wpctl, pw-dump, graphite power, boot-check, snapper, pkexec;
+# Milestone 3: Quickshell Settings UI. Exercises nessalk-settings-backend (JSON + actions) with
+# mocked hyprctl, nmcli, bluetoothctl, wpctl, pw-dump, nessalk power, boot-check, snapper, pkexec;
 # checks input validation / injection rejection; checks the launcher fallback; and validates the
 # Settings QML structurally (balance, imports, panels, no forbidden qs kills). No compositor needed.
 set -u
 cd "$(dirname "$0")/.." || exit 1
 ok=0 fails=0; pass() { echo "ok   $1"; ok=$((ok+1)); }; fail() { echo "FAIL $1"; fails=$((fails+1)); }
 T=$(mktemp -d); trap 'rm -rf "$T"' EXIT
-B=graphite/bin/graphite-settings-backend
+B=nessalk/bin/nessalk-settings-backend
 M="$T/bin"; mkdir -p "$M" "$T/home/.config"
 LOG="$T/log"
 mk() { printf '#!/bin/bash\n%s\n' "$2" > "$M/$1"; chmod +x "$M/$1"; }
@@ -22,7 +22,7 @@ J
   ;;
   *) echo ok ;;
 esac'
-mk graphite-hypr-config 'echo hyprlang'
+mk nessalk-hypr-config 'echo hyprlang'
 mk nmcli 'echo "nmcli $*" >> "$MOCK_LOG"
 case "$*" in
   "radio wifi") echo enabled ;;
@@ -37,7 +37,7 @@ case "$*" in
 esac'
 mk bluetoothctl 'args="$*"; echo "bluetoothctl $args" >> "$MOCK_LOG"
 case "$args" in
-  show) printf "Controller AA:BB:CC:DD:EE:FF (public)\\n\\tName: graphite\\n\\tPowered: %s\\n" "$(cat "$MOCK_BT_POWER" 2>/dev/null || echo yes)" ;;
+  show) printf "Controller AA:BB:CC:DD:EE:FF (public)\\n\\tName: nessalk\\n\\tPowered: %s\\n" "$(cat "$MOCK_BT_POWER" 2>/dev/null || echo yes)" ;;
   "power on") echo yes > "$MOCK_BT_POWER" ;;
   "power off") echo no > "$MOCK_BT_POWER" ;;
   "devices Paired"|paired-devices) echo "Device 11:22:33:44:55:66 Headphones" ;;
@@ -59,24 +59,24 @@ case "$1" in
   inspect) echo "  * object.serial = \"40\"" ;;
   get-volume) echo "Volume: 0.42" ;;
 esac'
-mk snapper 'printf " # | Type   | Date | Description\\n---+--------+------+----\\n 0 | single |      | current\\n 3 | pre    | 2026-12-20 10:00 | graphite update\\n 4 | post   | 2026-12-20 10:05 | graphite update\\n"'
+mk snapper 'printf " # | Type   | Date | Description\\n---+--------+------+----\\n 0 | single |      | current\\n 3 | pre    | 2026-12-20 10:00 | nessalk update\\n 4 | post   | 2026-12-20 10:05 | nessalk update\\n"'
 mk pkexec 'echo "pkexec $*" >> "$MOCK_LOG"; echo "Rolled back"'
 mk checkupdates 'printf "linux 6.12.1-1 -> 6.12.2-1\\nmesa 1:24.0-1 -> 1:24.1-1\\n"'
-mk graphite-power 'echo "graphite-power $*" >> "$MOCK_LOG"
+mk nessalk-power 'echo "nessalk-power $*" >> "$MOCK_LOG"
 case "$1 ${2:-}" in
   "status ") printf "profile:     balanced\\nmachine:     laptop\\nbattery:     BAT0 77%% (Discharging)\\ngpu:         hybrid (Intel/AMD + NVIDIA)\\nlid:         close -> suspend\\n" ;;
   "profiles ") printf "  performance:\\n* balanced:\\n  power-saver:\\n" ;;
   "profile "*) [[ $2 == performance || $2 == balanced || $2 == power-saver ]] || exit 2; echo "power profile: $2" ;;
 esac'
-mk graphite-boot-check 'printf "boot:            installed root (subvolume @)\\nroot writable:   yes\\nlast update:     failed (boot attempts since: 1), finished 2026-12-20\\nundo snapshot:   #3\\nhealth now:      ok\\n"'
+mk nessalk-boot-check 'printf "boot:            installed root (subvolume @)\\nroot writable:   yes\\nlast update:     failed (boot attempts since: 1), finished 2026-12-20\\nundo snapshot:   #3\\nhealth now:      ok\\n"'
 
 export MOCK_LOG="$LOG" MOCK_BT_POWER="$T/btpower"
 mkdir -p "$T/sys/class/power_supply/BAT0"
 echo Battery > "$T/sys/class/power_supply/BAT0/type"; echo 77 > "$T/sys/class/power_supply/BAT0/capacity"; echo Discharging > "$T/sys/class/power_supply/BAT0/status"
-b() { : > "$LOG"; HOME=$T/home XDG_CONFIG_HOME=$T/home/.config PATH=$M:$PATH GRAPHITE_SYSFS=$T/sys \
-      GRAPHITE_SETTINGS_POWER=$M/graphite-power GRAPHITE_SETTINGS_GRAPHITE=$M/graphite-cli GRAPHITE_SETTINGS_BOOTCHECK=$M/graphite-boot-check \
+b() { : > "$LOG"; HOME=$T/home XDG_CONFIG_HOME=$T/home/.config PATH=$M:$PATH NESSALK_SYSFS=$T/sys \
+      NESSALK_SETTINGS_POWER=$M/nessalk-power NESSALK_SETTINGS_NESSALK=$M/nessalk-cli NESSALK_SETTINGS_BOOTCHECK=$M/nessalk-boot-check \
       bash "$B" "$@" 2>"$T/err"; }
-mk graphite-cli 'echo "graphite $*"; '
+mk nessalk-cli 'echo "nessalk $*"; '
 js() { python3 -c 'import json,sys
 d=json.load(sys.stdin)
 expr=sys.argv[1]
@@ -93,23 +93,23 @@ done
 chk "displays lists both monitors" 'len(d["monitors"]) == 2 and d["available"]' displays
 chk "displays strips Hz from modes" 'd["monitors"][0]["modes"] == ["1920x1080@60.00", "1280x720@60.00"]' displays
 chk "display-set saves a rule" 'd["ok"] and d["mode"] == "2560x1440@59.95"' display-set DP-2 2560x1440@59.95 1920x0 1.5
-grep -qx 'monitor = DP-2,2560x1440@59.95,1920x0,1.5' "$T/home/.config/graphite/monitors.conf" && pass "rule stored in monitors.conf" || fail "store: $(cat "$T/home/.config/graphite/monitors.conf" 2>&1)"
-grep -q '^# >>> graphite displays >>>$' "$T/home/.config/graphite/settings.conf" && grep -qx 'monitor = DP-2,2560x1440@59.95,1920x0,1.5' "$T/home/.config/graphite/settings.conf" && pass "rule persisted in settings.conf (sourced by hyprland.conf)" || fail "settings.conf: $(cat "$T/home/.config/graphite/settings.conf")"
-grep -q 'hl.monitor({ output = "DP-2", mode = "2560x1440@59.95", position = "1920x0", scale = 1.5 })' "$T/home/.config/graphite/settings.lua" && pass "rule persisted in settings.lua (Hyprland 0.57+)" || fail "settings.lua: $(cat "$T/home/.config/graphite/settings.lua")"
+grep -qx 'monitor = DP-2,2560x1440@59.95,1920x0,1.5' "$T/home/.config/nessalk/monitors.conf" && pass "rule stored in monitors.conf" || fail "store: $(cat "$T/home/.config/nessalk/monitors.conf" 2>&1)"
+grep -q '^# >>> nessalk displays >>>$' "$T/home/.config/nessalk/settings.conf" && grep -qx 'monitor = DP-2,2560x1440@59.95,1920x0,1.5' "$T/home/.config/nessalk/settings.conf" && pass "rule persisted in settings.conf (sourced by hyprland.conf)" || fail "settings.conf: $(cat "$T/home/.config/nessalk/settings.conf")"
+grep -q 'hl.monitor({ output = "DP-2", mode = "2560x1440@59.95", position = "1920x0", scale = 1.5 })' "$T/home/.config/nessalk/settings.lua" && pass "rule persisted in settings.lua (Hyprland 0.57+)" || fail "settings.lua: $(cat "$T/home/.config/nessalk/settings.lua")"
 grep -q 'hyprctl keyword monitor DP-2,2560x1440@59.95,1920x0,1.5' "$LOG" && pass "rule applied live with hyprctl keyword" || fail "live apply: $(cat "$LOG")"
 b display-set eDP-1 preferred auto auto >/dev/null
-[[ $(grep -c '^monitor = ' "$T/home/.config/graphite/monitors.conf") == 2 ]] && pass "second display rule added" || fail "second rule"
+[[ $(grep -c '^monitor = ' "$T/home/.config/nessalk/monitors.conf") == 2 ]] && pass "second display rule added" || fail "second rule"
 b display-set DP-2 preferred auto 2 >/dev/null
-[[ $(grep -c '^monitor = DP-2' "$T/home/.config/graphite/monitors.conf") == 1 ]] && pass "re-setting a display replaces its rule" || fail "replace"
-HOME=$T/home PATH=$M:$PATH bash graphite/bin/graphite-settings set kb_layout de >/dev/null 2>&1
-grep -qx 'monitor = DP-2,preferred,auto,2' "$T/home/.config/graphite/settings.conf" && grep -q 'hl.monitor({ output = "DP-2"' "$T/home/.config/graphite/settings.lua" && pass "graphite-settings set keeps the per-display block" || fail "block lost: $(cat "$T/home/.config/graphite/settings.conf")"
+[[ $(grep -c '^monitor = DP-2' "$T/home/.config/nessalk/monitors.conf") == 1 ]] && pass "re-setting a display replaces its rule" || fail "replace"
+HOME=$T/home PATH=$M:$PATH bash nessalk/bin/nessalk-settings set kb_layout de >/dev/null 2>&1
+grep -qx 'monitor = DP-2,preferred,auto,2' "$T/home/.config/nessalk/settings.conf" && grep -q 'hl.monitor({ output = "DP-2"' "$T/home/.config/nessalk/settings.lua" && pass "nessalk-settings set keeps the per-display block" || fail "block lost: $(cat "$T/home/.config/nessalk/settings.conf")"
 chk "displays reports the saved rule" 'd["monitors"][1]["saved"]["scale"] == "2"' displays
 b display-set eDP-1 preferred auto 1 disabled >/dev/null
-grep -qx 'monitor = eDP-1,disable' "$T/home/.config/graphite/monitors.conf" && pass "display can be disabled" || fail "disable"
+grep -qx 'monitor = eDP-1,disable' "$T/home/.config/nessalk/monitors.conf" && pass "display can be disabled" || fail "disable"
 b display-reset DP-2 >/dev/null
-! grep -q 'DP-2' "$T/home/.config/graphite/settings.conf" && pass "display-reset OUTPUT removes that rule" || fail "reset one"
+! grep -q 'DP-2' "$T/home/.config/nessalk/settings.conf" && pass "display-reset OUTPUT removes that rule" || fail "reset one"
 b display-reset >/dev/null
-! grep -q 'graphite displays' "$T/home/.config/graphite/settings.conf" && ! grep -q 'graphite displays' "$T/home/.config/graphite/settings.lua" && pass "display-reset removes all rules" || fail "reset all"
+! grep -q 'nessalk displays' "$T/home/.config/nessalk/settings.conf" && ! grep -q 'nessalk displays' "$T/home/.config/nessalk/settings.lua" && pass "display-reset removes all rules" || fail "reset all"
 rejects "display-set rejects shell metacharacters in output" display-set 'DP-1;touch /tmp/x' preferred auto 1
 rejects "display-set rejects a bad mode" display-set DP-1 '1920x1080;id' auto 1
 rejects "display-set rejects a bad position" display-set DP-1 preferred '0x0,disable' 1
@@ -178,7 +178,7 @@ rejects "audio-mute rejects bad state" audio-mute sink 40 maybe
 chk "power reports profile, battery, machine, GPU, lid" 'd["profile"] == "balanced" and d["battery"]["percent"] == 77 and d["machine"] == "laptop" and "hybrid" in d["gpu"] and d["lid"]' power
 chk "power lists available profiles" 'd["profiles"] == ["performance", "balanced", "power-saver"]' power
 chk "power-profile power-saver" 'd["ok"]' power-profile power-saver
-grep -q 'graphite-power profile power-saver' "$LOG" && pass "profile change goes through graphite power (milestone 2)" || fail "profile: $(cat "$LOG")"
+grep -q 'nessalk-power profile power-saver' "$LOG" && pass "profile change goes through nessalk power (milestone 2)" || fail "profile: $(cat "$LOG")"
 rejects "power-profile rejects unknown profile" power-profile turbo
 rejects "power-profile rejects injection" power-profile 'balanced;id'
 rejects "power-profile rejects extra args" power-profile balanced extra
@@ -194,7 +194,7 @@ rejects "rollback rejects negative id" rollback -3 --yes
 rejects "rollback rejects injection" rollback '3;id' --yes
 rejects "rollback rejects extra args" rollback 3 --yes extra
 : > "$LOG"; chk "rollback with --yes uses pkexec" 'd["ok"] and d["reboot_required"]' rollback 3 --yes
-grep -q "pkexec $M/graphite-cli rollback 3" "$LOG" && pass "pkexec graphite rollback 3" || fail "pkexec: $(cat "$LOG")"
+grep -q "pkexec $M/nessalk-cli rollback 3" "$LOG" && pass "pkexec nessalk rollback 3" || fail "pkexec: $(cat "$LOG")"
 
 # ---- absent hardware / daemons -> available:false, valid JSON
 E="$T/empty"; mkdir -p "$E"
@@ -204,14 +204,14 @@ for c in displays wifi bluetooth audio; do
 done
 
 # ---- launcher
-grep -q 'command -v qs' graphite/bin/graphite-settings && pass "launcher checks for Quickshell" || fail "launcher fallback"
-out=$(HOME=$T/home PATH=$E:/usr/bin:/bin bash graphite/bin/graphite-settings open 2>&1); rc=$?
+grep -q 'command -v qs' nessalk/bin/nessalk-settings && pass "launcher checks for Quickshell" || fail "launcher fallback"
+out=$(HOME=$T/home PATH=$E:/usr/bin:/bin bash nessalk/bin/nessalk-settings open 2>&1); rc=$?
 [[ $rc != 0 ]] && grep -q 'Quickshell' <<<"$out" && pass "launcher falls back gracefully without Quickshell" || fail "fallback: rc=$rc $out"
-[[ -L graphite/pkgs/graphite-config/PKGBUILD ]] || grep -q 'for f in "$src"/bin/\*' graphite/pkgs/graphite-config/PKGBUILD && pass "PKGBUILD installs every bin/ script (backend included)" || fail "pkgbuild bin"
-pkgrel=$(sed -n 's/^pkgrel=//p' graphite/pkgs/graphite-config/PKGBUILD); (( pkgrel >= 39 )) && pass "graphite-config pkgrel >= 39 ($pkgrel)" || fail "pkgrel $pkgrel"
+[[ -L nessalk/pkgs/nessalk-config/PKGBUILD ]] || grep -q 'for f in "$src"/bin/\*' nessalk/pkgs/nessalk-config/PKGBUILD && pass "PKGBUILD installs every bin/ script (backend included)" || fail "pkgbuild bin"
+pkgrel=$(sed -n 's/^pkgrel=//p' nessalk/pkgs/nessalk-config/PKGBUILD); (( pkgrel >= 39 )) && pass "nessalk-config pkgrel >= 39 ($pkgrel)" || fail "pkgrel $pkgrel"
 
 # ---- QML structure
-Q=graphite/config/quickshell/graphite-settings/shell.qml
+Q=nessalk/config/quickshell/nessalk-settings/shell.qml
 python3 - "$Q" <<'PY' && pass "QML braces/brackets/parens balanced (strings + comments skipped)" || fail "QML unbalanced"
 import sys
 s = open(sys.argv[1], encoding="utf-8").read()
@@ -238,18 +238,18 @@ PY
 for imp in 'import Quickshell' 'import Quickshell.Io' 'import QtQuick' 'import QtQuick.Layouts'; do
   grep -qx "$imp" "$Q" && pass "QML has $imp" || fail "missing $imp"
 done
-grep -q 'title: "Graphite Settings"' "$Q" && grep -q 'target: "settings"' "$Q" && pass "window title + IPC target kept (smoke test compatible)" || fail "title/ipc"
+grep -q 'title: "Nessalk Settings"' "$Q" && grep -q 'target: "settings"' "$Q" && pass "window title + IPC target kept (smoke test compatible)" || fail "title/ipc"
 for p in displays wifi bluetooth audio power updates about; do
   grep -q "\[\"$p\", " "$Q" && grep -q "root.page === \"$p\"" "$Q" && pass "panel wired: $p" || fail "panel $p missing"
 done
 for p in appearance store apps; do grep -q "\[\"$p\", " "$Q" && pass "existing page kept: $p" || fail "page $p lost"; done
-grep -q 'graphite-settings-backend' "$Q" && pass "QML uses the JSON backend" || fail "backend not used"
+grep -q 'nessalk-settings-backend' "$Q" && pass "QML uses the JSON backend" || fail "backend not used"
 grep -q 'stdinEnabled = true' "$Q" && grep -q 'actStdin(\["wifi-connect"' "$Q" && pass "Wi-Fi password sent over stdin" || fail "password stdin"
 ! grep -qE 'wifi-connect",[^]]*, *pw' "$Q" && pass "Wi-Fi password not passed as an argument" || fail "password argv"
 grep -q 'confirmOpen' "$Q" && grep -q '\["rollback", modelData.number, "--yes"\]' "$Q" && pass "rollback asks for confirmation" || fail "rollback confirm"
 grep -q '\["wifi-forget"' "$Q" && pass "forget network asks for confirmation" || fail "forget confirm"
-! grep -rqE 'pkill -x qs|pgrep -x qs' graphite/config/quickshell/graphite-settings graphite/bin/graphite-settings graphite/bin/graphite-settings-backend && pass "no forbidden pkill/pgrep -x qs" || fail "forbidden qs kill"
+! grep -rqE 'pkill -x qs|pgrep -x qs' nessalk/config/quickshell/nessalk-settings nessalk/bin/nessalk-settings nessalk/bin/nessalk-settings-backend && pass "no forbidden pkill/pgrep -x qs" || fail "forbidden qs kill"
 grep -q 'secret: true' "$Q" && pass "password field is masked" || fail "masked field"
-[[ -f docs/settings.md ]] && grep -q 'graphite-settings-backend' docs/settings.md && pass "docs/settings.md documents the backend" || fail "docs"
+[[ -f docs/settings.md ]] && grep -q 'nessalk-settings-backend' docs/settings.md && pass "docs/settings.md documents the backend" || fail "docs"
 
 echo "settings-ui-check ok=$ok fails=$fails"; exit $((fails>0))

@@ -13,9 +13,9 @@ sim() { LOST=$1 DEAD=$2 bash -c '
   n=0; echo 0 > '"$T"'/n
   sleep() { :; }; seq() { command seq "$@" | head -2; }
   qs() { echo false; }; timeout() { shift; "$@"; }
-  graphite-launcher() { :; }
+  nessalk-launcher() { :; }
   hlayers() { :; }
-  graphite-hypr-dispatch() { n=$(( $(cat '"$T"'/n) + 1 )); echo $n > '"$T"'/n
+  nessalk-hypr-dispatch() { n=$(( $(cat '"$T"'/n) + 1 )); echo $n > '"$T"'/n
     [ "$n" -le "$LOST" ] && return 0
     sh -c "$2"; [ "$n" -le $((LOST + DEAD)) ] || touch '"$T"'/mapped; }
   lmapped() { [ -e '"$T"'/mapped ]; }

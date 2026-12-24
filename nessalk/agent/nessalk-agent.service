@@ -1,0 +1,13 @@
+# Nessalk Agent session daemon: runs answers as persisted tasks (one at a time), keeps notes and
+# the audit log in ~/.local/share/nessalk-agent/agent.db. Started by nessalk-agent.socket on the
+# first request; exits after 10 idle minutes. Runs as the logged-in user, never root. The model
+# itself is nessalk-llm.service (127.0.0.1:8081).
+[Unit]
+Description=Nessalk Agent session daemon
+Requires=nessalk-agent.socket
+After=nessalk-agent.socket
+
+[Service]
+ExecStart=/usr/bin/nessalk-agent daemon
+Nice=5
+NoNewPrivileges=yes

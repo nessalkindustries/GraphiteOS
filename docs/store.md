@@ -1,26 +1,26 @@
-# Graphite Store
+# Nessalk Store
 
-Graphite Store is the Quickshell app store for GraphiteOS. It offers curated apps from the
+Nessalk Store is the Quickshell app store for NessalkOS. It offers curated apps from the
 official Arch repositories (pacman) and from Flathub (Flatpak), plus one-click **Gaming**,
 **Developer** and **Creator** bundles. Before anything is installed or removed it takes a
 labelled Btrfs snapshot, so the change can be undone.
 
 ## Opening it
 
-- `graphite-store` or `graphite store` opens the window (toggle with `graphite-store toggle`).
-- The **Graphite Store** launcher entry (`/usr/share/applications/graphite-store.desktop`).
-- `graphite store <command>` and `graphite-store <command>` pass backend commands through, e.g.
-  `graphite store bundles`.
+- `nessalk-store` or `nessalk store` opens the window (toggle with `nessalk-store toggle`).
+- The **Nessalk Store** launcher entry (`/usr/share/applications/nessalk-store.desktop`).
+- `nessalk store <command>` and `nessalk-store <command>` pass backend commands through, e.g.
+  `nessalk store bundles`.
 
 The window has a sidebar (Featured, Bundles, Browsers & Comms, Development, Gaming, Creative,
 Utilities, Installed), a live search bar, app cards with an **Arch** / **Flatpak** source badge
 and Install / Remove buttons, and bundle cards with an "n / m installed" pill and progress bar.
-It follows the current theme (`Colors.qml`, written by `graphite-theme`) and shows the Design 3
-GraphiteOS mark: the light variant on dark themes, the dark variant on light themes.
+It follows the current theme (`Colors.qml`, written by `nessalk-theme`) and shows the Design 3
+NessalkOS mark: the light variant on dark themes, the dark variant on light themes.
 
 ## Catalog
 
-`/usr/share/graphite/assets/store/catalog.json` (source: `graphite/assets/store/catalog.json`)
+`/usr/share/nessalk/assets/store/catalog.json` (source: `nessalk/assets/store/catalog.json`)
 lists every curated app with `id`, `name`, `summary`, `category`, `source` (`pacman` or
 `flatpak`), `package`, `icon` and `description`, plus the bundles. Package names are checked
 against `^[a-z0-9@._+-]+$` (pacman) and `^[A-Za-z0-9_.-]+\.[A-Za-z0-9_.-]+$` (Flatpak); entries
@@ -30,15 +30,15 @@ that fail are ignored.
 
 | Bundle | Packages |
 | --- | --- |
-| Gaming (`bundle-gaming`) | steam, lutris, mangohud, lib32-mangohud, gamemode, lib32-gamemode, wine, winetricks, gamescope, discord (the `graphite-gaming` stack + Discord) |
+| Gaming (`bundle-gaming`) | steam, lutris, mangohud, lib32-mangohud, gamemode, lib32-gamemode, wine, winetricks, gamescope, discord (the `nessalk-gaming` stack + Discord) |
 | Developer (`bundle-developer`) | code, docker, docker-compose, git, ripgrep, fd, lazygit, tmux |
 | Creator (`bundle-creator`) | obs-studio, gimp, inkscape, blender, kdenlive, audacity |
 
 A bundle installs only the packages that are missing, in one pacman transaction, after one snapshot.
 
-## Backend: `graphite-store-backend`
+## Backend: `nessalk-store-backend`
 
-The window never calls pacman, flatpak or snapper itself. It calls `graphite-store-backend`,
+The window never calls pacman, flatpak or snapper itself. It calls `nessalk-store-backend`,
 which validates every input and prints one JSON object (`{"ok": true, ...}` or
 `{"ok": false, "error": "..."}`; exit 2 = invalid input, 1 = action failed). All commands run as
 argument lists, never through a shell.
@@ -62,24 +62,24 @@ Ids with spaces, shell metacharacters, a leading `-` or `.`, or `..` are rejecte
 ## Snapshots before every change
 
 1. The confirmation dialog shows the snapshot that will be taken, e.g.
-   `graphite-store: install Blender`, and the exact commands.
-2. `pkexec snapper -c root create -c number -p -d "graphite-store: install <name>"` (polkit asks
+   `nessalk-store: install Blender`, and the exact commands.
+2. `pkexec snapper -c root create -c number -p -d "nessalk-store: install <name>"` (polkit asks
    for the password). The snapshot number is checked against `snapper -c root list`.
 3. Only then does the install or removal run.
 4. If the snapshot fails or is cancelled, **nothing is installed or removed**.
    `--no-snapshot` skips it on purpose. If Snapper has no root config (non-Btrfs installs), the
    action goes ahead and the result says that no snapshot was taken.
-5. Undo: Settings > Updates & Snapshots, `graphite snapshots`, `graphite rollback N`, or the
-   GRUB "Graphite snapshots" menu.
+5. Undo: Settings > Updates & Snapshots, `nessalk snapshots`, `nessalk rollback N`, or the
+   GRUB "Nessalk snapshots" menu.
 
-Flatpak apps are installed per user (`--user`), like `graphite apps`, so they need no root; the
+Flatpak apps are installed per user (`--user`), like `nessalk apps`, so they need no root; the
 snapshot still records the system state before the change.
 
-Protected GraphiteOS system packages (`/usr/share/graphite/protected-packages`, e.g. `python`,
+Protected NessalkOS system packages (`/usr/share/nessalk/protected-packages`, e.g. `python`,
 `systemd`, `hyprland`) cannot be removed from the store.
 
 ## Packaging
 
-`graphite-config` ships `graphite-store`, `graphite-store-backend`, the catalog, the `.desktop`
-file and `/etc/skel/.config/quickshell/graphite-store/shell.qml`. Existing users get the store
+`nessalk-config` ships `nessalk-store`, `nessalk-store-backend`, the catalog, the `.desktop`
+file and `/etc/skel/.config/quickshell/nessalk-store/shell.qml`. Existing users get the store
 window through migration `1798012800.sh`. Tests: `tests/store-check.sh`.

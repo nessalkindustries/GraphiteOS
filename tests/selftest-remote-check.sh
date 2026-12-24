@@ -10,10 +10,10 @@ FN=$(sed -n '/^remote_update_checks() {/,/^}/p' "$R/tests/selftest.sh")
 cat > "$T/bin/pacman" <<'S'
 #!/bin/bash
 case "$1 $2" in
-  "-Q graphite-config") echo "graphite-config $INST_CFG";;
-  "-Q graphite-keyring") echo "graphite-keyring $INST_KEY";;
-  "-Si graphite-config") echo "Version         : $REM_CFG";;
-  "-Si graphite-keyring") echo "Version         : $REM_KEY";;
+  "-Q nessalk-config") echo "nessalk-config $INST_CFG";;
+  "-Q nessalk-keyring") echo "nessalk-keyring $INST_KEY";;
+  "-Si nessalk-config") echo "Version         : $REM_CFG";;
+  "-Si nessalk-keyring") echo "Version         : $REM_KEY";;
 esac
 S
 cat > "$T/bin/vercmp" <<'S'
@@ -29,13 +29,13 @@ run() { # pre ; env INST_CFG REM_CFG INST_KEY REM_KEY ; $PCONF = pacman.conf tex
     remote_update_checks "$1"; echo "fails=$fails"' _ "$1"
 }
 export PCONF_FILE="$T/pacman.conf"
-PCONF=$'[graphite]\nServer = https://repo.example/$arch'
+PCONF=$'[nessalk]\nServer = https://repo.example/$arch'
 export INST_KEY=1-1 REM_KEY=1-1
 export INST_CFG=0.3.0-31 REM_CFG=0.3.0-31; O=$(run 0.3.0-31); chk "remote not newer: skipped, no failure" 'grep -q "^SELFTEST: skip" <<<"$O" && grep -q "fails=0" <<<"$O"'
-export INST_CFG=0.3.0-32 REM_CFG=0.3.0-32; O=$(run 0.3.0-31); chk "remote newer and pulled (plain pkgrel bump): passes" 'grep -q "ok   graphite update pulled the newer" <<<"$O" && grep -q "fails=0" <<<"$O"'
-export INST_CFG=0.3.0-31 REM_CFG=0.3.0-32; O=$(run 0.3.0-31); chk "remote newer but not pulled: fails" 'grep -q "FAIL graphite update pulled" <<<"$O" && grep -q "fails=1" <<<"$O"'
-export INST_CFG=0.3.0-33 REM_CFG=0.3.0-32; O=$(run 0.3.0-31); chk "installed differs from the remote: fails" 'grep -q "FAIL graphite update pulled" <<<"$O"'
-export INST_CFG=0.3.0-32 REM_CFG=0.3.0-32 INST_KEY=1-1 REM_KEY=1-2; O=$(run 0.3.0-31); chk "keyring behind the remote: fails" 'grep -q "FAIL graphite-keyring" <<<"$O"'
-PCONF=$'[graphite]\nServer = file:///var/lib/graphite/repo'
+export INST_CFG=0.3.0-32 REM_CFG=0.3.0-32; O=$(run 0.3.0-31); chk "remote newer and pulled (plain pkgrel bump): passes" 'grep -q "ok   nessalk update pulled the newer" <<<"$O" && grep -q "fails=0" <<<"$O"'
+export INST_CFG=0.3.0-31 REM_CFG=0.3.0-32; O=$(run 0.3.0-31); chk "remote newer but not pulled: fails" 'grep -q "FAIL nessalk update pulled" <<<"$O" && grep -q "fails=1" <<<"$O"'
+export INST_CFG=0.3.0-33 REM_CFG=0.3.0-32; O=$(run 0.3.0-31); chk "installed differs from the remote: fails" 'grep -q "FAIL nessalk update pulled" <<<"$O"'
+export INST_CFG=0.3.0-32 REM_CFG=0.3.0-32 INST_KEY=1-1 REM_KEY=1-2; O=$(run 0.3.0-31); chk "keyring behind the remote: fails" 'grep -q "FAIL nessalk-keyring" <<<"$O"'
+PCONF=$'[nessalk]\nServer = file:///var/lib/nessalk/repo'
 export INST_CFG=0.3.0-31 REM_CFG=0.3.0-31; O=$(run 0.3.0-31); chk "local-file repo: no remote checks at all" '! grep -q "SELFTEST" <<<"$O" && grep -q "fails=0" <<<"$O"'
 echo "selftest-remote-check ok=$ok fails=$fails"; exit $((fails>0))

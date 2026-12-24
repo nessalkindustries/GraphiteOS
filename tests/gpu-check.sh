@@ -1,5 +1,5 @@
 #!/bin/bash
-# NVIDIA driver choice check (no VM, no GPU needed): graphite-gpu, the installer defaults and the
+# NVIDIA driver choice check (no VM, no GPU needed): nessalk-gpu, the installer defaults and the
 # --nvidia guard against lspci fixtures and stub pacman. Real driver behaviour on hardware is
 # needs-physical-hardware (docs/nvidia.md). Sources for the rules: Arch wiki NVIDIA#Installation and
 # NVIDIA's open-gpu-kernel-modules README (Turing and newer).
@@ -11,7 +11,7 @@ fail() { echo "FAIL $1"; fails=$((fails+1)); }
 check() { if eval "$2"; then pass "$1"; else fail "$1"; fi; }
 
 T=$(mktemp -d); trap 'rm -rf "$T"' EXIT; mkdir "$T/bin"
-ln -s "$R/graphite/bin/graphite-gpu" "$T/bin/graphite-gpu"
+ln -s "$R/nessalk/bin/nessalk-gpu" "$T/bin/nessalk-gpu"
 cat > "$T/bin/pacman" <<'S'
 #!/bin/sh
 echo "pacman $*" >> "${STUB_LOG:-/dev/null}"
@@ -20,7 +20,7 @@ exit 0
 S
 printf '#!/bin/sh\necho "sudo $*" >> "${STUB_LOG:-/dev/null}"\nexec "$@"\n' > "$T/bin/sudo"
 chmod +x "$T/bin"/*
-G() { PATH="$T/bin:$PATH" STUB_INSTALLED="$K" GRAPHITE_LSPCI=$F/$1 graphite-gpu "${@:2}" 2>&1; }
+G() { PATH="$T/bin:$PATH" STUB_INSTALLED="$K" NESSALK_LSPCI=$F/$1 nessalk-gpu "${@:2}" 2>&1; }
 
 # --- generation detection -------------------------------------------------------------------
 K="linux"
@@ -60,27 +60,27 @@ STUB_LOG=$L G lspci-turing.txt setup --yes >/dev/null
 check "normal setup does not use --ask 4" '! grep -q -- "--ask 4" "$L" && grep -q "nvidia-open-lts" "$L"'
 
 # --- installer: GUI default and --nvidia guard ----------------------------------------------------
-D() { PATH="$T/bin:$PATH" GRAPHITE_LSPCI=$F/$1 bash "$R/graphite/bin/graphite-installer" defaults 2>/dev/null | grep '^nvidia='; }
+D() { PATH="$T/bin:$PATH" NESSALK_LSPCI=$F/$1 bash "$R/nessalk/bin/nessalk-installer" defaults 2>/dev/null | grep '^nvidia='; }
 check "installer default: nvidia=1 for Turing"        '[ "$(D lspci-turing.txt)" = nvidia=1 ]'
 check "installer default: nvidia=0 for Pascal (was 1 for any NVIDIA card)" '[ "$(D lspci-amd-oldnv.txt)" = nvidia=0 ]'
 check "installer default: nvidia=0 for Maxwell and for no NVIDIA GPU" '[ "$(D lspci-maxwell.txt)" = nvidia=0 ] && [ "$(D lspci-vm.txt)" = nvidia=0 ]'
 check "installer default: nvidia=1 for the hybrid RTX laptop" '[ "$(D lspci-hybrid.txt)" = nvidia=1 ]'
 # ends at the install-image check that follows the guard; refuses anything longer than the guard itself
 # (an unterminated range once pulled in the rest of the installer and ran it on the test host)
-GUARD=$(sed -n '/^# --nvidia installs the open NVIDIA kernel modules/,/^# Install image check:/p' "$R/graphite/bin/graphite-iso-install" | sed '$d')
+GUARD=$(sed -n '/^# --nvidia installs the open NVIDIA kernel modules/,/^# Install image check:/p' "$R/nessalk/bin/nessalk-iso-install" | sed '$d')
 (( $(wc -l <<<"$GUARD") <= 20 )) || { echo "FAIL --nvidia guard extraction is $(wc -l <<<"$GUARD") lines (end marker missing); not running it"; exit 1; }
-guard() { PATH="$T/bin:$PATH" GRAPHITE_LSPCI=$F/$1 bash -c 'log() { echo "log: $*"; }; NVIDIA=1; '"$GUARD"'
+guard() { PATH="$T/bin:$PATH" NESSALK_LSPCI=$F/$1 bash -c 'log() { echo "log: $*"; }; NVIDIA=1; '"$GUARD"'
 echo "NVIDIA=$NVIDIA"' 2>&1; }
-check "--nvidia guard extracted from graphite-iso-install is non-empty" '[ -n "$GUARD" ]'
+check "--nvidia guard extracted from nessalk-iso-install is non-empty" '[ -n "$GUARD" ]'
 check "--nvidia on a Pascal-only PC: dropped with a clear message" 'o=$(guard lspci-amd-oldnv.txt); grep -q "^NVIDIA=0" <<<"$o" && grep -q "older than Turing" <<<"$o" && grep -q "AUR-only" <<<"$o"'
 check "--nvidia on a Turing PC: kept"                 'grep -q "^NVIDIA=1" <<<"$(guard lspci-turing.txt)"'
 check "--nvidia with no NVIDIA GPU detected (preparing another PC): kept" 'grep -q "^NVIDIA=1" <<<"$(guard lspci-vm.txt)"'
 
 # --- packages.sh adds the LTS module only when linux-lts is installed -----------------------------
-pk() { : > "$L"; PATH="$T/bin:$PATH" STUB_LOG=$L STUB_INSTALLED="$1" bash -c 'log() { :; }; PACKAGES=1; NVIDIA=1; PROFILE=desktop; source "$1/graphite/install/packages.sh"' _ "$R" >/dev/null 2>&1; grep '^pacman -Syu' "$L"; }
-check "packages.sh: graphite-nvidia + nvidia-open-lts when linux-lts is installed" 'o=$(pk "linux linux-lts"); grep -q graphite-nvidia <<<"$o" && grep -q nvidia-open-lts <<<"$o"'
-check "packages.sh: no nvidia-open-lts without linux-lts" 'o=$(pk "linux"); grep -q graphite-nvidia <<<"$o" && ! grep -q nvidia-open-lts <<<"$o"'
-check "graphite-nvidia package list still has the prebuilt open module for the live ISO kernel" 'grep -qx nvidia-open "$R/graphite/packages/nvidia.txt"'
+pk() { : > "$L"; PATH="$T/bin:$PATH" STUB_LOG=$L STUB_INSTALLED="$1" bash -c 'log() { :; }; PACKAGES=1; NVIDIA=1; PROFILE=desktop; source "$1/nessalk/install/packages.sh"' _ "$R" >/dev/null 2>&1; grep '^pacman -Syu' "$L"; }
+check "packages.sh: nessalk-nvidia + nvidia-open-lts when linux-lts is installed" 'o=$(pk "linux linux-lts"); grep -q nessalk-nvidia <<<"$o" && grep -q nvidia-open-lts <<<"$o"'
+check "packages.sh: no nvidia-open-lts without linux-lts" 'o=$(pk "linux"); grep -q nessalk-nvidia <<<"$o" && ! grep -q nvidia-open-lts <<<"$o"'
+check "nessalk-nvidia package list still has the prebuilt open module for the live ISO kernel" 'grep -qx nvidia-open "$R/nessalk/packages/nvidia.txt"'
 check "docs/nvidia.md cites the Arch wiki and NVIDIA's open modules" 'grep -q "wiki.archlinux.org/title/NVIDIA" "$R/docs/nvidia.md" && grep -q "open-gpu-kernel-modules" "$R/docs/nvidia.md"'
 
 echo "gpu-check ok=$ok fails=$fails"; exit $((fails>0))

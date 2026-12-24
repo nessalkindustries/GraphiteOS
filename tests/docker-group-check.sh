@@ -1,7 +1,7 @@
 #!/bin/bash
 # shellcheck disable=SC2034  # OUT is read inside check() strings (eval)
 # Installer docker-group check (no VM). docker group membership is root without a password,
-# so graphite/install/system.sh adds it only with --docker-group / GRAPHITE_DOCKER_GROUP=1
+# so nessalk/install/system.sh adds it only with --docker-group / NESSALK_DOCKER_GROUP=1
 # and never removes an existing membership. Runs system.sh against stub commands.
 set -u
 R=$(cd "$(dirname "$0")/.." && pwd); ok=0; fails=0
@@ -18,7 +18,7 @@ chmod +x "$T"/bin/*
 run() {   # run <DOCKER_GROUP> <STUB_GROUPS> <PROFILE>  -> sets LOG, OUT
   LOG=$T/log; : > "$LOG"
   OUT=$(PATH="$T/bin:$PATH" STUB_LOG="$LOG" STUB_GROUPS="$2" LIVE=0 PROFILE=${3:-full} TARGET_USER=tester DOCKER_GROUP=$1 \
-        bash -c 'source "$1/graphite/install/helpers.sh"; source "$1/graphite/install/system.sh"' _ "$R" 2>&1)
+        bash -c 'source "$1/nessalk/install/helpers.sh"; source "$1/nessalk/install/system.sh"' _ "$R" 2>&1)
 }
 
 run 0 "tester wheel" full
@@ -37,10 +37,10 @@ check "existing member, default: says it was kept and how to remove it" 'grep -q
 run 0 "tester wheel" desktop
 check "desktop profile: no docker group, docker.service not enabled" '! grep -q "docker" "$LOG"'
 
-check "install.sh accepts --docker-group and documents it" 'bash "$R/graphite/install.sh" --help | grep -q -- "--docker-group"'
-check "install.sh exports DOCKER_GROUP to the phases" 'grep -q "export .*DOCKER_GROUP" "$R/graphite/install.sh"'
-check "graphite-iso-install has --docker-group and forwards it to install.sh" 'grep -q -- "--docker-group) DOCKER_GROUP=1" "$R/graphite/bin/graphite-iso-install" && grep -q "ARGS+=(--docker-group)" "$R/graphite/bin/graphite-iso-install"'
-check "system.sh has no unconditional docker group loop" '! grep -nE "for g in .*docker" "$R/graphite/install/system.sh"'
-check "graphite doctor notes docker group membership without failing" 'grep -q "you are in the docker group" "$R/graphite/bin/graphite"'
+check "install.sh accepts --docker-group and documents it" 'bash "$R/nessalk/install.sh" --help | grep -q -- "--docker-group"'
+check "install.sh exports DOCKER_GROUP to the phases" 'grep -q "export .*DOCKER_GROUP" "$R/nessalk/install.sh"'
+check "nessalk-iso-install has --docker-group and forwards it to install.sh" 'grep -q -- "--docker-group) DOCKER_GROUP=1" "$R/nessalk/bin/nessalk-iso-install" && grep -q "ARGS+=(--docker-group)" "$R/nessalk/bin/nessalk-iso-install"'
+check "system.sh has no unconditional docker group loop" '! grep -nE "for g in .*docker" "$R/nessalk/install/system.sh"'
+check "nessalk doctor notes docker group membership without failing" 'grep -q "you are in the docker group" "$R/nessalk/bin/nessalk"'
 
 echo "docker-group-check ok=$ok fails=$fails"; exit $((fails>0))

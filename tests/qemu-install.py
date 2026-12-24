@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
-"""Graphite QEMU harness: unattended install + multi-boot self-test.
+"""Nessalk QEMU harness: unattended install + multi-boot self-test.
 
-1. Boots the ISO's kernel (UEFI/OVMF, TCG) with graphite.autorun=<autoinstall.sh>,
-   which installs Graphite onto a blank virtio disk (LUKS2 + Btrfs + GRUB).
+1. Boots the ISO's kernel (UEFI/OVMF, TCG) with nessalk.autorun=<autoinstall.sh>,
+   which installs Nessalk onto a blank virtio disk (LUKS2 + Btrfs + GRUB).
 2. Boots the installed disk repeatedly (-no-reboot: each guest reboot ends one
    QEMU run). Types the LUKS passphrase on the serial console, navigates GRUB to
    the Snapper snapshot submenu on the 2nd boot, and collects SELFTEST lines.
@@ -12,18 +12,18 @@ Usage: tests/qemu-install.py [ISO] [--profile desktop|full|quick] [--checks GROU
 --packages: inject local .pkg.tar.zst as TEST-ONLY (pacman -U) before the selftest; never published.
 The full --profile desktop run is REQUIRED before any release. See tests/README.md.
 --secureboot: Secure Boot capable OVMF (SMM, empty key store = Setup Mode). After the normal run, one boot
-  enrolls keys with `graphite secureboot setup` (tests/sb-enroll.sh), then a boot with Secure Boot enforced
+  enrolls keys with `nessalk secureboot setup` (tests/sb-enroll.sh), then a boot with Secure Boot enforced
   must reach the system and pass tests/sb-verify.sh. Adds a swtpm TPM 2.0 (needs swtpm): GRUB's lockdown
   only loads kernels via the tpm verifier.
 --sb-only: with --secureboot, reuse an installed disk (+ its boot logs) and only run the two Secure Boot
-  boots, with a fresh Setup Mode key store; --overlay-secureboot uses this checkout's graphite-secureboot.
-GRAPHITE_HARNESS_REPO=<signed repo dir>: served as the remote [graphite] repo (host/repo/x86_64) during install;
-  GRAPHITE_HARNESS_REPO_NEXT=<dir> (same key, pkgrel bumped) replaces it after install, so `graphite update`
+  boots, with a fresh Setup Mode key store; --overlay-secureboot uses this checkout's nessalk-secureboot.
+NESSALK_HARNESS_REPO=<signed repo dir>: served as the remote [nessalk] repo (host/repo/x86_64) during install;
+  NESSALK_HARNESS_REPO_NEXT=<dir> (same key, pkgrel bumped) replaces it after install, so `nessalk update`
   must pull the newer packages from the "remote" (base-3).
---no-smoke: skip the desktop smoke boot. GRAPHITE_HARNESS_OUT overrides the output directory.
+--no-smoke: skip the desktop smoke boot. NESSALK_HARNESS_OUT overrides the output directory.
 Results: out/harness/{install,boot-N}.log, out/harness/result.txt
 Needs: qemu-system-x86_64, OVMF (4M), 7z, python3; host package cache at
-/var/cache/graphite-pkg (filled by build.sh) is served to the guest as a
+/var/cache/nessalk-pkg (filled by build.sh) is served to the guest as a
 pacman CacheServer so the install doesn't re-download everything.
 """
 import socket, glob, http.server, os, re, shutil, socketserver, subprocess, sys, threading, time
@@ -41,7 +41,7 @@ def main(argv=None):
         print("qemu-install.py: %s" % e, file=sys.stderr)
         return 2
 
-    OUT = os.environ.get("GRAPHITE_HARNESS_OUT") or os.path.join(ROOT, "out", "harness")
+    OUT = os.environ.get("NESSALK_HARNESS_OUT") or os.path.join(ROOT, "out", "harness")
     SECUREBOOT = opts.secureboot
     SB_ONLY = SECUREBOOT and opts.sb_only
     NO_SMOKE = opts.no_smoke or SB_ONLY
@@ -49,9 +49,9 @@ def main(argv=None):
     # installs the desktop set; TEST_PROFILE is the harness length (quick vs desktop).
     PROFILE = opts.install_profile
     TEST_PROFILE = opts.profile
-    ISO = opts.iso if opts.iso else max(glob.glob(os.path.join(ROOT, "out", "graphite-2*.iso")), key=os.path.getmtime)
-    LUKS = "graphite-luks"
-    PORT = int(os.environ.get("GRAPHITE_HARNESS_PORT", "8765"))
+    ISO = opts.iso if opts.iso else max(glob.glob(os.path.join(ROOT, "out", "nessalk-2*.iso")), key=os.path.getmtime)
+    LUKS = "nessalk-luks"
+    PORT = int(os.environ.get("NESSALK_HARNESS_PORT", "8765"))
     OVMF_CODE = "/usr/share/OVMF/OVMF_CODE_4M.secboot.fd" if SECUREBOOT else "/usr/share/OVMF/OVMF_CODE_4M.fd"
     OVMF_VARS_SRC = "/usr/share/OVMF/OVMF_VARS_4M.fd"
     os.makedirs(OUT, exist_ok=True)
@@ -65,7 +65,7 @@ def main(argv=None):
     www = os.path.join(OUT, "www"); shutil.rmtree(www, ignore_errors=True); os.makedirs(www)
     host = f"http://10.0.2.2:{PORT}"
     with open(os.path.join(ROOT, "tests", "autoinstall.sh")) as f:
-        s = f.read().replace("@HOST@", host).replace("${GRAPHITE_TEST_PROFILE:-desktop}", PROFILE).replace("${GRAPHITE_TEST_METHOD:-image}", opts.install_method)
+        s = f.read().replace("@HOST@", host).replace("${NESSALK_TEST_PROFILE:-desktop}", PROFILE).replace("${NESSALK_TEST_METHOD:-image}", opts.install_method)
     open(os.path.join(www, "autoinstall.sh"), "w").write(s)
     with open(os.path.join(ROOT, "tests", "patch-selftest.sh")) as f:
         open(os.path.join(www, "patch-selftest.sh"), "w").write(f.read().replace("@HOST@", host))
@@ -76,20 +76,20 @@ def main(argv=None):
             selftest_prefix(TEST_PROFILE, opts.groups, opts.packages, host)))
     for f in ("sb-enroll.sh", "sb-verify.sh"): open(os.path.join(www, f), "w").write(open(os.path.join(ROOT, "tests", f)).read().replace("@HOST@", host))
     if opts.overlay_secureboot:
-        shutil.copy(os.path.join(ROOT, "graphite", "bin", "graphite-secureboot"), os.path.join(www, "graphite-secureboot"))
+        shutil.copy(os.path.join(ROOT, "nessalk", "bin", "nessalk-secureboot"), os.path.join(www, "nessalk-secureboot"))
     open(os.path.join(www, "smoke.sh"), "w").write(
         apply_script_prefix(
             open(os.path.join(ROOT, "tests", "smoke.sh")).read().replace("@HOST@", host),
             smoke_prefix(opts.groups)))
-    shutil.copy(os.path.join(ROOT, "graphite", "bin", "graphite"), os.path.join(www, "graphite-bin"))
+    shutil.copy(os.path.join(ROOT, "nessalk", "bin", "nessalk"), os.path.join(www, "nessalk-bin"))
     if opts.overlay_installer:  # test a fixed installer without rebuilding the ISO
-        shutil.copy(os.path.join(ROOT, "graphite", "bin", "graphite-iso-install"), os.path.join(www, "graphite-iso-install"))
-    if os.path.isdir("/var/cache/graphite-pkg"):
-        os.symlink("/var/cache/graphite-pkg", os.path.join(www, "pkg"))
+        shutil.copy(os.path.join(ROOT, "nessalk", "bin", "nessalk-iso-install"), os.path.join(www, "nessalk-iso-install"))
+    if os.path.isdir("/var/cache/nessalk-pkg"):
+        os.symlink("/var/cache/nessalk-pkg", os.path.join(www, "pkg"))
     if opts.packages:
         info = stage_packages(www, opts.packages, host)
         note("TEST-ONLY packages staged: %s (will not touch the published repo)" % ", ".join(info["names"]))
-    REMOTE = os.environ.get("GRAPHITE_HARNESS_REPO"); REMOTE_NEXT = os.environ.get("GRAPHITE_HARNESS_REPO_NEXT")
+    REMOTE = os.environ.get("NESSALK_HARNESS_REPO"); REMOTE_NEXT = os.environ.get("NESSALK_HARNESS_REPO_NEXT")
     def serve_repo(d):
         link = os.path.join(www, "repo", "x86_64"); os.makedirs(os.path.dirname(link), exist_ok=True)
         if os.path.lexists(link): os.remove(link)
@@ -104,8 +104,8 @@ def main(argv=None):
 
     # --- kernel/initramfs from the ISO + its volume label -----------------------
     kd = os.path.join(OUT, "kernel"); shutil.rmtree(kd, ignore_errors=True); os.makedirs(kd)
-    subprocess.run(["7z", "e", "-y", f"-o{kd}", ISO, "graphite/boot/x86_64/vmlinuz-linux",
-                    "graphite/boot/x86_64/initramfs-linux.img"], check=True, stdout=subprocess.DEVNULL)
+    subprocess.run(["7z", "e", "-y", f"-o{kd}", ISO, "nessalk/boot/x86_64/vmlinuz-linux",
+                    "nessalk/boot/x86_64/initramfs-linux.img"], check=True, stdout=subprocess.DEVNULL)
     label = subprocess.run(["sh", "-c", f"dd if='{ISO}' bs=1 skip=32808 count=32 2>/dev/null"], capture_output=True).stdout.decode().strip()
     note("ISO %s label=%s profile=%s install_profile=%s install_method=%s checks=%s" % (
         os.path.basename(ISO), label, TEST_PROFILE, PROFILE, opts.install_method, ",".join(opts.groups)))
@@ -162,26 +162,26 @@ def main(argv=None):
     def send(p, s):
         p.stdin.write(s.encode()); p.stdin.flush()
 
-    # GRAPHITE_HARNESS_SMOKE_PRE: shell run in the serial session before smoke.sh (e.g. install a
+    # NESSALK_HARNESS_SMOKE_PRE: shell run in the serial session before smoke.sh (e.g. install a
     # fixed package from the harness repo into a --smoke-only disk without rebuilding the ISO)
-    SMOKE_PRE = os.environ.get("GRAPHITE_HARNESS_SMOKE_PRE", "")
+    SMOKE_PRE = os.environ.get("NESSALK_HARNESS_SMOKE_PRE", "")
     SMOKE_ONLY = opts.smoke_only or SB_ONLY   # reuse disk + boot logs of the previous run, only redo the smoke boot
     if SMOKE_ONLY and not os.path.exists(DISK): sys.exit("--smoke-only/--sb-only needs an existing disk")
     if SB_ONLY: shutil.copy(OVMF_VARS_SRC, VARS)   # fresh key store (Setup Mode); boots via the removable BOOTX64.EFI
     # --- 1. install from the live ISO ------------------------------------------
     t0 = time.monotonic()
-    append = (f"archisobasedir=graphite archisolabel={label} console=tty0 console=ttyS0,115200 "
-              f"graphite.autorun={host}/{LIVE_SCRIPT} graphite.tz=America/Toronto systemd.mask=sddm.service")
-    inst = "GRAPHITE-INSTALL: OK" if SMOKE_ONLY else qemu(["-kernel", f"{kd}/vmlinuz-linux", "-initrd", f"{kd}/initramfs-linux.img", "-append", append,
+    append = (f"archisobasedir=nessalk archisolabel={label} console=tty0 console=ttyS0,115200 "
+              f"nessalk.autorun={host}/{LIVE_SCRIPT} nessalk.tz=America/Toronto systemd.mask=sddm.service")
+    inst = "NESSALK-INSTALL: OK" if SMOKE_ONLY else qemu(["-kernel", f"{kd}/vmlinuz-linux", "-initrd", f"{kd}/initramfs-linux.img", "-append", append,
                  "-cdrom", ISO], "install.log", 4 * 3600)
-    ok = "GRAPHITE-INSTALL: OK" in inst
-    for m in re.findall(r"GRAPHITE-INSTALL-TIMING: [^\r\n]*", inst): note(m.strip())
+    ok = "NESSALK-INSTALL: OK" in inst
+    for m in re.findall(r"NESSALK-INSTALL-TIMING: [^\r\n]*", inst): note(m.strip())
     note(f"INSTALL {'OK' if ok else 'FAILED'} in {int(time.monotonic()-t0)}s")
     if REMOTE and REMOTE_NEXT:
         # pacman only re-downloads a db whose mtime is newer than its local copy: a real publish
         # always is, but repo-next may have been built before the ISO's repo
         now = time.time()
-        for f in glob.glob(os.path.join(REMOTE_NEXT, "graphite.*")): os.utime(f, (now, now))
+        for f in glob.glob(os.path.join(REMOTE_NEXT, "nessalk.*")): os.utime(f, (now, now))
         serve_repo(REMOTE_NEXT); note(f"remote repo: now serving {REMOTE_NEXT} (pkgrel bumped)")
     if not ok:
         sys.exit(1)
@@ -266,7 +266,7 @@ def main(argv=None):
                         if lg != "idle": note(f"serial login retry ({lg} stage stalled)")
                         send(p, "tester\r"); st["lg"] = "user"; st["lg_t"] = now; st["lg_n"] = st.get("lg_n", 0) + 1
                 elif lg == "user" and tail.endswith("Password:"):
-                    send(p, "graphite-test\r"); st["lg"] = "pw"; st["lg_t"] = now
+                    send(p, "nessalk-test\r"); st["lg"] = "pw"; st["lg_t"] = now
                 elif lg == "pw":
                     after = tail.rsplit("Password:", 1)[-1]
                     if tail.endswith("login:") or "Login incorrect" in after:
@@ -295,7 +295,7 @@ def main(argv=None):
             try:
                 from PIL import Image
                 # saved in the harness output dir (out/ may not exist in a fresh checkout: run 6 lost it)
-                dst = os.path.join(OUT, "graphite-installed-desktop.png"); os.makedirs(OUT, exist_ok=True)
+                dst = os.path.join(OUT, "nessalk-installed-desktop.png"); os.makedirs(OUT, exist_ok=True)
                 Image.open(ppm).save(dst); note("screenshot: " + dst)
             except Exception as e:
                 note(f"screenshot convert failed: {e}")
@@ -314,8 +314,8 @@ def main(argv=None):
             make_handler(5)(text, p, st)
             if "login:" in text and "t" not in st: st["t"] = time.monotonic()
             if "t" in st and "go" not in st and time.monotonic() - st["t"] > 60:
-                st["go"] = 1; send(p, "tester\r"); time.sleep(4); send(p, "graphite-test\r"); time.sleep(6)
-                send(p, f"curl -fsS {host}/{script} -o /tmp/{script} && echo graphite-test | sudo -S bash /tmp/{script} 2>&1 | sed 's/^/@/'\r")
+                st["go"] = 1; send(p, "tester\r"); time.sleep(4); send(p, "nessalk-test\r"); time.sleep(6)
+                send(p, f"curl -fsS {host}/{script} -o /tmp/{script} && echo nessalk-test | sudo -S bash /tmp/{script} 2>&1 | sed 's/^/@/'\r")
             for m in re.findall(r"@SB: ([^\r\n]*)[\r\n]", text):
                 if ("sb", m) not in st: st[("sb", m)] = 1; note("SB: " + m)
         t = time.monotonic()

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Pure helpers for the Graphite QEMU harness.
+"""Pure helpers for the Nessalk QEMU harness.
 
 Argument parsing, check-group selection, and TEST-ONLY package-injection
 script generation. Importable without starting QEMU or binding a port.
@@ -13,8 +13,8 @@ behaviour matches desktop.
 
 `--packages` injects locally built `.pkg.tar.zst` files into the installed
 system before the selftest (pacman -U from a harness-only directory). Those
-packages are marked TEST-ONLY and are never repo-add'ed into [graphite] or
-copied into /var/lib/graphite/repo or a published remote.
+packages are marked TEST-ONLY and are never repo-add'ed into [nessalk] or
+copied into /var/lib/nessalk/repo or a published remote.
 """
 from __future__ import annotations
 
@@ -25,13 +25,13 @@ import sys
 
 PROFILES = ("desktop", "full", "quick")
 
-# What graphite-iso-install --profile receives. quick uses the desktop
+# What nessalk-iso-install --profile receives. quick uses the desktop
 # package set; "full" here is the larger installer set, not the release test.
 INSTALL_PROFILES = {"desktop": "desktop", "full": "full", "quick": "desktop"}
 
 # Named groups a caller can pass to --checks. "core" is the selftest
 # common_checks; "repo" is already part of those and is listed so callers
-# can name it; "update" is the graphite-update / -Syu block (~8 min TCG).
+# can name it; "update" is the nessalk-update / -Syu block (~8 min TCG).
 KNOWN_GROUPS = (
     "core",
     "desktop",
@@ -63,8 +63,8 @@ SMOKE_GROUPS = frozenset({
 
 SELFTEST_GROUPS = frozenset({"core", "repo", "update"})
 
-INJECT_DIR = "/var/lib/graphite/harness-test-packages"
-INJECT_MARKER = "/var/lib/graphite/harness-injected-packages"
+INJECT_DIR = "/var/lib/nessalk/harness-test-packages"
+INJECT_MARKER = "/var/lib/nessalk/harness-injected-packages"
 
 # Approximate TCG times from the 2026-11-11 s17 run (America/Toronto),
 # used in docs. Install 2305s; full run ~95 minutes. Quick is estimated.
@@ -136,7 +136,7 @@ def resolve_groups(profile, checks):
 
 
 def smoke_groups_env(groups):
-    """Value for GRAPHITE_SMOKE_GROUPS, or None to leave unset (full run).
+    """Value for NESSALK_SMOKE_GROUPS, or None to leave unset (full run).
 
     None means smoke.sh keeps its default (all sections), which is what the
     desktop/full profiles must do. A subset string skips heavy sections.
@@ -202,10 +202,10 @@ profiles:
 
 package-only:
   Pass the last good ISO and one or more locally built packages:
-    tests/qemu-install.py /path/to/graphite-YYYY.MM.DD-x86_64.iso \\
-        --profile quick --packages ./graphite-config-*.pkg.tar.zst
+    tests/qemu-install.py /path/to/nessalk-YYYY.MM.DD-x86_64.iso \\
+        --profile quick --packages ./nessalk-config-*.pkg.tar.zst
   Packages are installed with pacman -U into the VM only, marked TEST-ONLY,
-  and never added to the published [graphite] repo.
+  and never added to the published [nessalk] repo.
 
 See tests/README.md for when to use each path and for expected run times.
 """
@@ -217,7 +217,7 @@ def parse_harness_args(argv=None):
     p = _Parser(
         prog="tests/qemu-install.py",
         description=(
-            "Graphite QEMU harness: unattended ISO install, self-test boots, "
+            "Nessalk QEMU harness: unattended ISO install, self-test boots, "
             "and desktop smoke."
         ),
         formatter_class=argparse.RawDescriptionHelpFormatter,
@@ -227,7 +227,7 @@ def parse_harness_args(argv=None):
     p.add_argument(
         "iso",
         nargs="?",
-        help="Path to a Graphite ISO (default: newest out/graphite-2*.iso)",
+        help="Path to a Nessalk ISO (default: newest out/nessalk-2*.iso)",
     )
     p.add_argument(
         "--profile",
@@ -281,7 +281,7 @@ def selftest_prefix(profile, groups, packages, host):
     """Assignment lines for the served selftest.sh. Empty for a stock desktop run.
 
     Must be inserted *after* the shebang via apply_script_prefix: systemd
-    ExecStart=/usr/local/sbin/graphite-selftest requires #! on line 1.
+    ExecStart=/usr/local/sbin/nessalk-selftest requires #! on line 1.
     """
     lines = []
     if packages:
@@ -300,7 +300,7 @@ def smoke_prefix(groups):
     env = smoke_groups_env(groups)
     if env is None:
         return ""
-    return "GRAPHITE_SMOKE_GROUPS=%s\n" % env
+    return "NESSALK_SMOKE_GROUPS=%s\n" % env
 
 
 def apply_script_prefix(script, prefix):
@@ -310,7 +310,7 @@ def apply_script_prefix(script, prefix):
     empty, so a desktop/full serve matches the source file. Never places
     assignments above #!: a script that does not start with #! would fail
     systemd ExecStart / kernel direct exec (q1: env lines above the shebang
-    meant graphite-selftest never started).
+    meant nessalk-selftest never started).
     """
     if not prefix:
         return script
@@ -334,7 +334,7 @@ SELFTEST_STALL_S = 600
 def login_prompt_seen(text):
     """True when the serial getty login prompt has appeared.
 
-    Looks for ' login:' (as in 'graphite-test login:') so 'User Login
+    Looks for ' login:' (as in 'nessalk-test login:') so 'User Login
     Management' and similar systemd lines do not trigger it.
     """
     return " login:" in text
@@ -351,9 +351,9 @@ def selftest_stalled(text, now, login_at, limit=SELFTEST_STALL_S):
 
 # Tokens @@HOST@@ etc. are replaced; the body is otherwise literal bash.
 _INJECT_TEMPLATE = r"""#!/usr/bin/env bash
-# TEST-ONLY package injection for the Graphite QEMU harness.
+# TEST-ONLY package injection for the Nessalk QEMU harness.
 # Injected packages are for this VM only. They must never be published,
-# repo-add'ed into [graphite], or written under /var/lib/graphite/repo.
+# repo-add'ed into [nessalk], or written under /var/lib/nessalk/repo.
 set -euo pipefail
 HOST="@@HOST@@"
 PACKAGES="@@PACKAGES@@"
@@ -372,17 +372,17 @@ done
 log() { echo "HARNESS-INJECT: $*"; }
 
 # Do not run this helper in a repo-publish environment.
-if [[ -n ${GRAPHITE_PUBLISH_REPO:-} ]]; then
-  log "refusing to run when GRAPHITE_PUBLISH_REPO is set"
+if [[ -n ${NESSALK_PUBLISH_REPO:-} ]]; then
+  log "refusing to run when NESSALK_PUBLISH_REPO is set"
   exit 1
 fi
 
 mount_installed() {
-  # After graphite-iso-install returns, /mnt is unmounted and cryptroot is closed.
-  # GPT: p1 ESP, p2 LUKS2 (PARTLABEL=GraphiteRoot) -> btrfs @ @home @log @pkg @snapshots
+  # After nessalk-iso-install returns, /mnt is unmounted and cryptroot is closed.
+  # GPT: p1 ESP, p2 LUKS2 (PARTLABEL=NessalkRoot) -> btrfs @ @home @log @pkg @snapshots
   local disk=${HARNESS_INJECT_DISK:-/dev/vda}
   local root
-  root=$(lsblk -lnpo NAME,PARTLABEL "$disk" 2>/dev/null | awk '$2=="GraphiteRoot"{print $1; exit}')
+  root=$(lsblk -lnpo NAME,PARTLABEL "$disk" 2>/dev/null | awk '$2=="NessalkRoot"{print $1; exit}')
   [[ -n $root ]] || root="${disk}2"
   [[ -b $root ]] || { log "FAIL no LUKS partition on $disk"; exit 1; }
   if [[ ! -e /dev/mapper/cryptroot ]]; then
@@ -425,7 +425,7 @@ for pkg in $PACKAGES; do
   fi
 done
 
-# pacman -U on local files only. Never repo-add, never -Sy, never a [graphite] Server.
+# pacman -U on local files only. Never repo-add, never -Sy, never a [nessalk] Server.
 PACMAN=(pacman)
 if [[ -n $ROOT ]]; then
   PACMAN+=( --sysroot "$ROOT" )
@@ -440,8 +440,8 @@ fi
 "${PACMAN[@]}" -U --noconfirm --needed "${pkgs[@]}"
 
 {
-  echo "TEST-ONLY: injected by the Graphite QEMU harness; not from the published [graphite] repo."
-  echo "These packages must never be published or mixed into the on-disk [graphite] repo."
+  echo "TEST-ONLY: injected by the Nessalk QEMU harness; not from the published [nessalk] repo."
+  echo "These packages must never be published or mixed into the on-disk [nessalk] repo."
   date -u +"injected_at=%Y-%m-%dT%H:%M:%SZ"
   for pkg in $PACKAGES; do
     echo "package=$pkg"
@@ -452,13 +452,13 @@ log "ok injected: $PACKAGES (marker $MARKER)"
 """
 
 
-def generate_inject_script(package_basenames, host="@HOST@", luks_pass="graphite-luks"):
+def generate_inject_script(package_basenames, host="@HOST@", luks_pass="nessalk-luks"):
     """Return a bash script that pacman -U's TEST-ONLY packages.
 
     The script can run on the live ISO after install (`--from-live`: remount
     LUKS+btrfs and pacman --sysroot /mnt -U) or on the already-booted
     installed system (plain pacman -U). It never calls repo-add, never
-    writes /var/lib/graphite/repo, and never talks to a published remote.
+    writes /var/lib/nessalk/repo, and never talks to a published remote.
     """
     if not package_basenames:
         raise HarnessArgError("--packages is empty")
@@ -487,7 +487,7 @@ def stage_packages(www, package_paths, host):
     """Copy packages into www/test-packages/ and write inject-packages.sh.
 
     Never creates or writes www/repo/ (that path is the harness-served
-    [graphite] repo and must stay a signed, publish-shaped tree).
+    [nessalk] repo and must stay a signed, publish-shaped tree).
     """
     paths = validate_packages(package_paths, must_exist=True)
     dest = os.path.join(www, "test-packages")

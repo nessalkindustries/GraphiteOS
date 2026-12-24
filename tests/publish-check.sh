@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Box test for tools/publish-repo.sh, tools/promote-repo.sh and tools/record-tested.sh.
-# Uses a throwaway key and a LOCAL directory in place of the R2 bucket (GRAPHITE_PUBLISH_ROOT):
+# Uses a throwaway key and a LOCAL directory in place of the R2 bucket (NESSALK_PUBLISH_ROOT):
 # no network, no R2 credentials, no VM. Needs gpg and rclone.
 # Usage: tests/publish-check.sh
 # shellcheck disable=SC2015  # ok/bad one-liners, like the other tests
@@ -21,17 +21,17 @@ export RCLONE_CONFIG=$T/rclone.conf
 mkrepo() {
   local d=$1 uid=$2 tag=$3 fpr
   mkdir -p "$d"
-  gpg --batch --passphrase '' --quick-gen-key "$uid <$uid@graphite.invalid>" ed25519 sign never 2>/dev/null
+  gpg --batch --passphrase '' --quick-gen-key "$uid <$uid@nessalk.invalid>" ed25519 sign never 2>/dev/null
   fpr=$(gpg --with-colons --list-keys "$uid" 2>/dev/null | awk -F: '/^fpr/{print $10; exit}')
-  printf 'package %s\n' "$tag" > "$d/graphite-config-0.3.0-1-any.pkg.tar.zst"
-  printf 'db %s\n' "$tag" > "$d/graphite.db"
-  cp "$d/graphite.db" "$d/graphite.db.tar.zst"; cp "$d/graphite.db" "$d/graphite.files"
+  printf 'package %s\n' "$tag" > "$d/nessalk-config-0.3.0-1-any.pkg.tar.zst"
+  printf 'db %s\n' "$tag" > "$d/nessalk.db"
+  cp "$d/nessalk.db" "$d/nessalk.db.tar.zst"; cp "$d/nessalk.db" "$d/nessalk.files"
   for f in "$d"/*; do gpg --batch --yes --local-user "$fpr" --detach-sign --output "$f.sig" "$f" 2>/dev/null; done
-  gpg --export "$fpr" > "$d/graphite.pub"; echo "$fpr" > "$d/graphite.fpr"
+  gpg --export "$fpr" > "$d/nessalk.pub"; echo "$fpr" > "$d/nessalk.fpr"
 }
 mkrepo "$T/repoA" testkeyA one
 mkrepo "$T/repoB" testkeyB two
-ROOT=$T/bucket; export GRAPHITE_PUBLISH_ROOT=$ROOT
+ROOT=$T/bucket; export NESSALK_PUBLISH_ROOT=$ROOT
 TEST=$ROOT/repo/testing/x86_64; STABLE=$ROOT/repo/x86_64
 same() { diff -r "$1" "$2" >/dev/null; }
 fails_with() { ! "$@" >/dev/null 2>&1; }
@@ -53,27 +53,27 @@ ok "signatures unchanged (${#sigs[@]} files)"
 
 # 4. a newer testing build promotes over the old stable; the database is the last upload
 cp -a "$T/repoA" "$T/repoA2"
-printf 'package newer\n' > "$T/repoA2/graphite-config-0.3.0-2-any.pkg.tar.zst"
-gpg --batch --yes --local-user "$(cat "$T/repoA/graphite.fpr")" --detach-sign --output "$T/repoA2/graphite-config-0.3.0-2-any.pkg.tar.zst.sig" "$T/repoA2/graphite-config-0.3.0-2-any.pkg.tar.zst" 2>/dev/null
+printf 'package newer\n' > "$T/repoA2/nessalk-config-0.3.0-2-any.pkg.tar.zst"
+gpg --batch --yes --local-user "$(cat "$T/repoA/nessalk.fpr")" --detach-sign --output "$T/repoA2/nessalk-config-0.3.0-2-any.pkg.tar.zst.sig" "$T/repoA2/nessalk-config-0.3.0-2-any.pkg.tar.zst" 2>/dev/null
 tools/publish-repo.sh "$T/repoA2" --channel testing --yes >/dev/null 2>&1
-tools/promote-repo.sh --yes >/dev/null 2>&1 && [[ -f $STABLE/graphite-config-0.3.0-2-any.pkg.tar.zst ]] && [[ -f $STABLE/graphite-config-0.3.0-1-any.pkg.tar.zst ]] && ok "newer testing package promoted; the older one stays for cached dbs" || bad "second promote"
+tools/promote-repo.sh --yes >/dev/null 2>&1 && [[ -f $STABLE/nessalk-config-0.3.0-2-any.pkg.tar.zst ]] && [[ -f $STABLE/nessalk-config-0.3.0-1-any.pkg.tar.zst ]] && ok "newer testing package promoted; the older one stays for cached dbs" || bad "second promote"
 
 # 5. refusals
-cp -a "$T/repoA" "$T/tampered"; echo x >> "$T/tampered/graphite-config-0.3.0-1-any.pkg.tar.zst"
+cp -a "$T/repoA" "$T/tampered"; echo x >> "$T/tampered/nessalk-config-0.3.0-1-any.pkg.tar.zst"
 fails_with tools/publish-repo.sh "$T/tampered" --channel testing --yes && ok "tampered package rejected" || bad "tampered package accepted"
 fails_with tools/publish-repo.sh "$T/repoA" --channel beta && ok "unknown channel rejected" || bad "unknown channel accepted"
 rm -rf "$TEST"; tools/publish-repo.sh "$T/repoB" --channel testing --yes >/dev/null 2>&1
 fails_with tools/promote-repo.sh --yes && ok "promote refuses a different signing key" || bad "key change promoted"
-tools/promote-repo.sh --yes --allow-key-change >/dev/null 2>&1 && same "$T/repoB" "$TEST" && cmp -s "$STABLE/graphite.fpr" "$T/repoB/graphite.fpr" && ok "--allow-key-change promotes a rotated key" || bad "--allow-key-change"
+tools/promote-repo.sh --yes --allow-key-change >/dev/null 2>&1 && same "$T/repoB" "$TEST" && cmp -s "$STABLE/nessalk.fpr" "$T/repoB/nessalk.fpr" && ok "--allow-key-change promotes a rotated key" || bad "--allow-key-change"
 rm -rf "$ROOT"; mkdir -p "$ROOT"
 fails_with tools/promote-repo.sh --yes && ok "promote with an empty testing channel fails" || bad "empty testing promoted"
 
 # 6. last-tested record (in a scratch git repo so the real docs file is untouched)
 R=$T/rec; mkdir -p "$R/tools" "$R/docs"; cp tools/record-tested.sh "$R/tools/"; cp build.sh "$R/"
 ( cd "$R" && git init -q && git config user.email t@t && git config user.name t && git add -A && git commit -qm init
-  tools/record-tested.sh quick --checks core,desktop,update --iso graphite-test.iso --note 'a|b' >/dev/null )
+  tools/record-tested.sh quick --checks core,desktop,update --iso nessalk-test.iso --note 'a|b' >/dev/null )
 row=$(tail -1 "$R/docs/last-tested.md")
-[[ $row == "| $(date +%F) | $(git -C "$R" rev-parse --short HEAD) | quick | core,desktop,update | graphite-test.iso | 2026/11/06 | yes | a/b |" ]] && ok "last-tested row has date, commit, profile, snapshot, update flag" || bad "row: $row"
+[[ $row == "| $(date +%F) | $(git -C "$R" rev-parse --short HEAD) | quick | core,desktop,update | nessalk-test.iso | 2026/11/06 | yes | a/b |" ]] && ok "last-tested row has date, commit, profile, snapshot, update flag" || bad "row: $row"
 ( cd "$R" && fails_with tools/record-tested.sh nonsense ) && ok "record-tested rejects an unknown profile" || bad "record-tested accepted a bad profile"
 echo dirty >> "$R/build.sh"; ( cd "$R" && fails_with tools/record-tested.sh desktop ) && ok "record-tested refuses a dirty tree" || bad "record-tested accepted a dirty tree"
 

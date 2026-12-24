@@ -1,8 +1,8 @@
-"""GraphiteOS Design 3 logo (eclipse ring wrapped by a folded ribbon), replacing the cyan crystal G.
+"""NessalkOS Design 3 logo (eclipse ring wrapped by a folded ribbon), replacing the cyan crystal G.
 
-Master SVGs live in graphite/assets/branding/: graphite-mark-dark.svg (white/silver, for dark
-backgrounds), graphite-mark-light.svg (dark/grey, for light backgrounds) and graphite-mark-mono.svg
-(currentColor). graphiteos.svg is the dark mark (installed as the hicolor app/launcher icon).
+Master SVGs live in nessalk/assets/branding/: nessalk-mark-dark.svg (white/silver, for dark
+backgrounds), nessalk-mark-light.svg (dark/grey, for light backgrounds) and nessalk-mark-mono.svg
+(currentColor). nessalkos.svg is the dark mark (installed as the hicolor app/launcher icon).
 
 Pure Pillow/numpy rasterizer for these SVGs (paths with M/L/C/Z, fill-rule evenodd), so the branding
 generators need no SVG library. Shared by tools/make-branding.py, make-plymouth.py,
@@ -121,12 +121,12 @@ def render(svg_path, size, mono_color=None, ss=3, cache={}):
     return im.copy()
 
 
-BRAND = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "graphite", "assets", "branding")
+BRAND = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "nessalk", "assets", "branding")
 
 def mark(size, variant="dark", mono_color=None, alpha=255, tint=None):
     """RGBA Design 3 mark, size x size px, transparent background.
     variant: dark | light | mono. tint=(rgb, t) mixes every colour towards rgb. alpha scales opacity."""
-    im = render(os.path.join(BRAND, f"graphite-mark-{variant}.svg"), size, mono_color=mono_color,
+    im = render(os.path.join(BRAND, f"nessalk-mark-{variant}.svg"), size, mono_color=mono_color,
                 ss=4 if size <= 128 else 2)
     if tint or alpha != 255:
         px = im.load()

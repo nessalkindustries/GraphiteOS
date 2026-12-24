@@ -1,0 +1,42 @@
+# shellcheck shell=bash disable=SC2034,SC2154
+# Nessalk meta-packages: dependency lists only (generated from packages/*.txt).
+pkgbase=nessalk-meta
+pkgname=(nessalk-desktop nessalk-gaming nessalk-dev nessalk-nvidia nessalk-creator)
+pkgver=0.3.0
+pkgrel=13
+arch=(any)
+url="https://github.com/nessalkindustries/NessalkOS"
+license=(MIT)
+
+_list() { sed -e 's/#.*//' -e '/^[[:space:]]*$/d' "${NESSALK_SRC:-${GRAPHITE_SRC:-$startdir/../..}}/packages/$1.txt"; }
+
+package_nessalk-desktop() {
+  replaces=(graphite-desktop); provides=(graphite-desktop); conflicts=(graphite-desktop)
+  pkgdesc="Nessalk Hyprland desktop + graphics stack"
+  mapfile -t depends < <(_list desktop; _list graphics)
+  depends+=(nessalk-config networkmanager)
+  # offline assistant (Super+Shift+A) + its models: existing installs get them on `nessalk update`
+  depends+=(nessalk-agent nessalk-agent-model nessalk-agent-voice-model)
+}
+package_nessalk-gaming() {
+  replaces=(graphite-gaming); provides=(graphite-gaming); conflicts=(graphite-gaming)
+  pkgdesc="Nessalk gaming stack (Steam, gamemode, MangoHud, gamescope session, Lutris, Wine)"
+  mapfile -t depends < <(_list gaming)
+  install -Dm644 "${NESSALK_SRC:-${GRAPHITE_SRC:-$startdir/../..}}/system/usr/share/wayland-sessions/nessalk-gamescope.desktop" \
+    "$pkgdir/usr/share/wayland-sessions/nessalk-gamescope.desktop"
+}
+package_nessalk-creator() {
+  replaces=(graphite-creator); provides=(graphite-creator); conflicts=(graphite-creator)
+  pkgdesc="Nessalk creator stack (OBS Studio, VA-API/NVENC, PipeWire capture, virtual camera)"
+  mapfile -t depends < <(_list creator)
+}
+package_nessalk-dev() {
+  replaces=(graphite-dev); provides=(graphite-dev); conflicts=(graphite-dev)
+  pkgdesc="Nessalk developer tools"
+  mapfile -t depends < <(_list dev)
+}
+package_nessalk-nvidia() {
+  replaces=(graphite-nvidia); provides=(graphite-nvidia); conflicts=(graphite-nvidia)
+  pkgdesc="Nessalk NVIDIA driver stack (nvidia-open)"
+  mapfile -t depends < <(_list nvidia)
+}

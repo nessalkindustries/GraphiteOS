@@ -1,0 +1,26 @@
+# Base system for disk installs (nessalk-iso-install step 5). One list for both install methods:
+# the network path pacstraps these; tools/build-image.sh puts them (plus the Nessalk packages)
+# into the ISO's prebuilt install image.
+base
+linux
+linux-lts
+linux-firmware
+amd-ucode
+intel-ucode
+btrfs-progs
+cryptsetup
+grub
+efibootmgr
+sudo
+networkmanager
+nano
+vim
+man-db
+restic
+cups
+nss-mdns
+avahi
+fprintd
+sbctl
+os-prober
+ntfs-3g

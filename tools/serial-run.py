@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Drive a QEMU serial console (unix socket): wait for login, log in as graphite, run commands.
+"""Drive a QEMU serial console (unix socket): wait for login, log in as nessalk, run commands.
 Usage: serial-run.py SOCK LOGFILE 'cmd1' 'cmd2' ...  (output of each command appended to LOGFILE)"""
 import socket, sys, time, re
 sock, log, cmds = sys.argv[1], sys.argv[2], sys.argv[3:]
@@ -21,7 +21,7 @@ def read_until(pat, t):
 ok = read_until(rb'login: ', 1500)
 if not ok: s.send(b'\r'); ok = read_until(rb'login: ', 60)
 print('login prompt:', ok, flush=True)
-s.send(b'graphite\r'); read_until(rb'\$ ', 60)
+s.send(b'nessalk\r'); read_until(rb'\$ ', 60)
 s.send(b'export TERM=dumb SYSTEMD_PAGER= SYSTEMD_COLORS=0; stty cols 200\r'); read_until(rb'\$ ', 20)
 for c in cmds:
     s.send(c.encode() + b'; echo __DO""NE__\r'); read_until(rb'__DONE__\r?\n', 600)

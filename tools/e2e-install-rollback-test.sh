@@ -1,16 +1,16 @@
 #!/usr/bin/env bash
-# GraphiteOS end-to-end install + Btrfs snapshot rollback smoke test (QEMU, headless UEFI).
+# NessalkOS end-to-end install + Btrfs snapshot rollback smoke test (QEMU, headless UEFI).
 #
-#   tools/e2e-install-rollback-test.sh --iso out/graphite-YYYY.MM.DD-x86_64.iso [--dry-run] ...
+#   tools/e2e-install-rollback-test.sh --iso out/nessalk-YYYY.MM.DD-x86_64.iso [--dry-run] ...
 #
-# Phase 1  autoinstall: boot the ISO kernel with graphite.autorun=<served script>; the script runs
-#          graphite-iso-install non-interactively (LUKS2 + Btrfs + Snapper + GRUB + grub-btrfs),
+# Phase 1  autoinstall: boot the ISO kernel with nessalk.autorun=<served script>; the script runs
+#          nessalk-iso-install non-interactively (LUKS2 + Btrfs + Snapper + GRUB + grub-btrfs),
 #          reports its exit code on the serial console and powers off.
 # Phase 2  first boot of the installed disk (no ISO attached): unlock LUKS and log in over the
-#          serial console, run read-only checks: graphite boot-status, graphite diagnose --json,
-#          graphite-settings-backend displays|power|updates, snapper list, grub-btrfs menu.
+#          serial console, run read-only checks: nessalk boot-status, nessalk diagnose --json,
+#          nessalk-settings-backend displays|power|updates, snapper list, grub-btrfs menu.
 # Phase 3  snapshot + breakage + rollback: labelled Snapper pre-snapshot with the canary
-#          /var/lib/graphite-e2e-canary, modify the canary, graphite rollback N, reboot, verify the
+#          /var/lib/nessalk-e2e-canary, modify the canary, nessalk rollback N, reboot, verify the
 #          canary is restored and the GRUB snapshot menu still exists.
 #
 # See docs/e2e-testing.md. Exit: 0 PASS (or dry run ok), 1 FAIL, 2 usage / missing prerequisite.
@@ -20,16 +20,16 @@ PROG=${0##*/}
 ISO=""; WORK=""; DISK_SIZE=24; RAM=4096; CPUS=4; METHOD=image
 TIMEOUT_INSTALL=5400; TIMEOUT_BOOT=1800; KEEP=0; DRY=0; JSON_REPORT=""
 WORK_EXPLICIT=0
-USER_NAME=tester; USER_PASS=graphite-test; LUKS_PASS=graphite-luks
-CANARY=/var/lib/graphite-e2e-canary
-OVMF_CODE=${GRAPHITE_OVMF_CODE:-/usr/share/OVMF/OVMF_CODE_4M.fd}
-OVMF_VARS=${GRAPHITE_OVMF_VARS:-/usr/share/OVMF/OVMF_VARS_4M.fd}
+USER_NAME=tester; USER_PASS=nessalk-test; LUKS_PASS=nessalk-luks
+CANARY=/var/lib/nessalk-e2e-canary
+OVMF_CODE=${NESSALK_OVMF_CODE:-/usr/share/OVMF/OVMF_CODE_4M.fd}
+OVMF_VARS=${NESSALK_OVMF_VARS:-/usr/share/OVMF/OVMF_VARS_4M.fd}
 
 usage() {
   cat <<EOF
 Usage: $PROG --iso PATH [options]
 
-  --iso PATH               GraphiteOS ISO to test (required)
+  --iso PATH               NessalkOS ISO to test (required)
   --work-dir DIR           working directory (default: a new temporary directory)
   --disk-size GB           virtual disk size in GB, sparse qcow2 (default: 24)
   --ram MB                 guest RAM in MB (default: 4096)
@@ -77,7 +77,7 @@ is_uint "$TIMEOUT_INSTALL" || die "--timeout must be a positive number of second
 ISO=$(readlink -f "$ISO")
 
 if [[ -z $WORK ]]; then
-  WORK=$(mktemp -d "${TMPDIR:-/tmp}/graphite-e2e.XXXXXX")
+  WORK=$(mktemp -d "${TMPDIR:-/tmp}/nessalk-e2e.XXXXXX")
 else
   mkdir -p "$WORK"; WORK=$(cd "$WORK" && pwd)
 fi
@@ -92,7 +92,7 @@ gen_phase1() {
   local host=$1 method=$2
   cat <<EOF
 #!/usr/bin/env bash
-# E2E phase 1: unattended install (runs as root in the live ISO via graphite.autorun).
+# E2E phase 1: unattended install (runs as root in the live ISO via nessalk.autorun).
 set -uo pipefail
 HOST=$host
 METHOD=$method
@@ -115,15 +115,15 @@ MARGS=()
 DEV=/dev/vda
 [ -b "\$DEV" ] || DEV=\$(lsblk -dpno NAME,TYPE | awk '\$2 == "disk" && \$1 !~ /loop|sr/ { print \$1; exit }')
 say "installing to \$DEV"
-graphite-iso-install "\${MARGS[@]}" --disk "\$DEV" --user '$USER_NAME' --password-file "\$PW" \\
-  --luks-pass-file "\$LK" --hostname graphite-e2e --timezone America/Toronto \\
+nessalk-iso-install "\${MARGS[@]}" --disk "\$DEV" --user '$USER_NAME' --password-file "\$PW" \\
+  --luks-pass-file "\$LK" --hostname nessalk-e2e --timezone America/Toronto \\
   --profile desktop --serial-console --yes > /tmp/e2e-install.log 2>&1
 rc=\$?
 tail -n 40 /tmp/e2e-install.log
 rm -f "\$PW" "\$LK"
-chk "graphite-iso-install exit code 0 (rc=\$rc)" "[ \$rc -eq 0 ]"
-chk "installer printed GRAPHITE-INSTALL: OK" "grep -q 'GRAPHITE-INSTALL: OK' /tmp/e2e-install.log"
-grep 'GRAPHITE-INSTALL-TIMING' /tmp/e2e-install.log | sed 's/^/E2E: /' || true
+chk "nessalk-iso-install exit code 0 (rc=\$rc)" "[ \$rc -eq 0 ]"
+chk "installer printed NESSALK-INSTALL: OK" "grep -q 'NESSALK-INSTALL: OK' /tmp/e2e-install.log"
+grep 'NESSALK-INSTALL-TIMING' /tmp/e2e-install.log | sed 's/^/E2E: /' || true
 if [ "\$METHOD" = image ]; then
   if grep -q 'install method: image' /tmp/e2e-install.log; then say "install method: image"; else say "note: image install fell back (see log)"; fi
 fi
@@ -163,16 +163,16 @@ chk "root filesystem is Btrfs" '[ "$(findmnt -no FSTYPE /)" = btrfs ]'
 chk "root is mounted from the LUKS mapping" 'findmnt -no SOURCE / | grep -q cryptroot'
 chk "Snapper snapshots subvolume mounted at /.snapshots" 'mountpoint -q /.snapshots'
 
-bs=$(graphite boot-status --json 2>&1); rc=$?
+bs=$(nessalk boot-status --json 2>&1); rc=$?
 printf '%s\n' "$bs" | sed 's/^/E2E: boot-status | /'
-chk "graphite boot-status exits 0 (rc=$rc)" "[ $rc -eq 0 ]"
-chk "graphite boot-status: booted the installed root" 'grep -q "^boot:[[:space:]]*installed root" <<<"$bs"'
-chk "graphite boot-status: health now ok" 'grep -q "^health now:[[:space:]]*ok" <<<"$bs"'
+chk "nessalk boot-status exits 0 (rc=$rc)" "[ $rc -eq 0 ]"
+chk "nessalk boot-status: booted the installed root" 'grep -q "^boot:[[:space:]]*installed root" <<<"$bs"'
+chk "nessalk boot-status: health now ok" 'grep -q "^health now:[[:space:]]*ok" <<<"$bs"'
 
-dj=$(graphite diagnose --json 2>/dev/null); rc=$?
-chk "graphite diagnose --json exits 0 (rc=$rc)" "[ $rc -eq 0 ]"
-chk "graphite diagnose --json is a JSON object" 'python3 -c "import json,sys; assert isinstance(json.loads(sys.argv[1]), dict)" "$dj"'
-chk "graphite diagnose --json has ok/severity/healthy/checks" 'python3 -c "import json,sys; d=json.loads(sys.argv[1]); assert d[\"ok\"] is True and isinstance(d[\"checks\"], list) and \"severity\" in d and \"healthy\" in d" "$dj"'
+dj=$(nessalk diagnose --json 2>/dev/null); rc=$?
+chk "nessalk diagnose --json exits 0 (rc=$rc)" "[ $rc -eq 0 ]"
+chk "nessalk diagnose --json is a JSON object" 'python3 -c "import json,sys; assert isinstance(json.loads(sys.argv[1]), dict)" "$dj"'
+chk "nessalk diagnose --json has ok/severity/healthy/checks" 'python3 -c "import json,sys; d=json.loads(sys.argv[1]); assert d[\"ok\"] is True and isinstance(d[\"checks\"], list) and \"severity\" in d and \"healthy\" in d" "$dj"'
 info "diagnose: $(printf '%s' "$dj" | json_field summary) [severity=$(printf '%s' "$dj" | json_field severity)]"
 if [ -z "$(printf '%s' "$dj" | json_field severity)" ] || [ "$(printf '%s' "$dj" | json_field severity)" = critical ]; then
   echo "E2E-CHECK: FAIL diagnose reports critical severity or no severity"
@@ -181,9 +181,9 @@ else
 fi
 
 for probe in displays power updates; do
-  out=$(graphite-settings-backend "$probe" 2>/dev/null); rc=$?
-  chk "graphite-settings-backend $probe exits 0 (rc=$rc)" "[ $rc -eq 0 ]"
-  chk "graphite-settings-backend $probe returns ok JSON" 'python3 -c "import json,sys; assert json.loads(sys.argv[1])[\"ok\"] is True" "$out"'
+  out=$(nessalk-settings-backend "$probe" 2>/dev/null); rc=$?
+  chk "nessalk-settings-backend $probe exits 0 (rc=$rc)" "[ $rc -eq 0 ]"
+  chk "nessalk-settings-backend $probe returns ok JSON" 'python3 -c "import json,sys; assert json.loads(sys.argv[1])[\"ok\"] is True" "$out"'
 done
 
 sl=$(snapper -c root list 2>&1); rc=$?
@@ -199,20 +199,20 @@ EOF
 gen_phase3() {
   cat <<'EOF'
 #!/usr/bin/env bash
-# E2E phase 3: labelled pre-snapshot, simulated breakage, graphite rollback, verify after reboot.
+# E2E phase 3: labelled pre-snapshot, simulated breakage, nessalk rollback, verify after reboot.
 EOF
   gen_guest_common
   cat <<EOF
 CANARY=$CANARY
 EOF
   cat <<'EOF'
-# The phase 3a/3b marker must survive "graphite rollback", which replaces @ with a copy of the
+# The phase 3a/3b marker must survive "nessalk rollback", which replaces @ with a copy of the
 # pre-snapshot. /var/lib lives on @, so a marker there was written after the snapshot and then
 # rolled away; the boot after the rollback found no marker and ran 3a again instead of the 3b
 # post-reboot checks (live run: "phase 3: FAIL (0 failed, 26 passed)"). /.snapshots is the separate
 # top-level subvolume @snapshots, which rollback never touches, so keep the marker there.
 STATE_DIR=/.snapshots
-STATE=$STATE_DIR/graphite-e2e-state
+STATE=$STATE_DIR/nessalk-e2e-state
 TOP=$(mktemp -d)
 top_mount() { mount -o subvolid=5 "$(findmnt -no SOURCE / | sed 's/\[.*\]//')" "$TOP"; }
 
@@ -221,7 +221,7 @@ if [ ! -f "$STATE" ]; then
   printf 'good\n' > "$CANARY"
   chk "canary marker created ($CANARY=good)" '[ "$(cat "$CANARY")" = good ]'
   # --print-number (-p): without it snapper create prints nothing, so the number was lost (rc=0, #?)
-  out=$(snapper -c root create --print-number -c number -t single -d "graphite-e2e pre-snapshot" 2>/tmp/e2e-snap.err); rc=$?
+  out=$(snapper -c root create --print-number -c number -t single -d "nessalk-e2e pre-snapshot" 2>/tmp/e2e-snap.err); rc=$?
   n=$(printf '%s\n' "$out" | snap_number)
   chk "labelled Snapper pre-snapshot created (rc=$rc, #${n:-?})" "[ $rc -eq 0 ] && [[ $n =~ ^[0-9]+$ ]]"
   if [ "$rc" -ne 0 ] || ! [[ $n =~ ^[0-9]+$ ]]; then
@@ -235,20 +235,20 @@ if [ ! -f "$STATE" ]; then
   else
     echo "E2E-CHECK: FAIL phase marker saved outside the rolled-back root ($STATE; $STATE_DIR mounted: $(mountpoint -q "$STATE_DIR" && echo yes || echo no))"
   fi
-  chk "snapshot #$n is listed by snapper with its description" 'snapper -c root list | grep -F "graphite-e2e pre-snapshot"'
+  chk "snapshot #$n is listed by snapper with its description" 'snapper -c root list | grep -F "nessalk-e2e pre-snapshot"'
   /etc/grub.d/41_snapshots-btrfs >/dev/null 2>&1 || true
   chk "GRUB snapshot menu lists snapshots" 'grep -qs "@snapshots/" /boot/grub/grub-btrfs.cfg'
   # simulated bad state change
   printf 'broken\n' > "$CANARY"
-  printf 'broken\n' > /etc/graphite-e2e-broken
+  printf 'broken\n' > /etc/nessalk-e2e-broken
   chk "canary modified to simulate breakage" '[ "$(cat "$CANARY")" = broken ]'
-  rb=$(graphite rollback "$n" 2>&1); rc=$?
+  rb=$(nessalk rollback "$n" 2>&1); rc=$?
   printf '%s\n' "$rb" | sed 's/^/E2E: rollback | /'
-  chk "graphite rollback $n exits 0 (rc=$rc)" "[ $rc -eq 0 ]"
+  chk "nessalk rollback $n exits 0 (rc=$rc)" "[ $rc -eq 0 ]"
   chk "rollback reports the new root" 'grep -q "Rolled back: @ is now a copy of snapshot $n" <<<"$rb"'
   if top_mount; then
     chk "new @ subvolume holds the restored canary (good)" '[ "$(cat "$TOP/@$CANARY" 2>/dev/null)" = good ]'
-    chk "new @ subvolume does not hold the breakage file" '[ ! -e "$TOP/@/etc/graphite-e2e-broken" ]'
+    chk "new @ subvolume does not hold the breakage file" '[ ! -e "$TOP/@/etc/nessalk-e2e-broken" ]'
     chk "old root kept as @.before-rollback-* with the broken canary" 'grep -qsx broken "$TOP"/@.before-rollback-*/"${CANARY#/}"'
     chk "rolled-back @ subvolume is writable" '[[ $(btrfs property get -ts "$TOP/@" ro 2>/dev/null) != *ro=true* ]]'
     umount "$TOP"
@@ -268,16 +268,16 @@ n=$(snap_number < "$STATE")
 info "phase 3b: after rollback to #${n:-?} and reboot"
 chk "booted the installed root (not a GRUB snapshot boot)" '! grep -q "@snapshots/" /proc/cmdline'
 chk "canary restored to good after rollback + reboot" '[ "$(cat "$CANARY" 2>/dev/null)" = good ]'
-chk "breakage file is gone after rollback + reboot" '[ ! -e /etc/graphite-e2e-broken ]'
-chk "root is writable after rollback" 'touch /var/lib/.graphite-e2e-w && rm -f /var/lib/.graphite-e2e-w'
-bs=$(graphite boot-status 2>&1)
+chk "breakage file is gone after rollback + reboot" '[ ! -e /etc/nessalk-e2e-broken ]'
+chk "root is writable after rollback" 'touch /var/lib/.nessalk-e2e-w && rm -f /var/lib/.nessalk-e2e-w'
+bs=$(nessalk boot-status 2>&1)
 printf '%s\n' "$bs" | sed 's/^/E2E: boot-status | /'
-chk "graphite boot-status healthy after rollback" 'grep -q "^health now:[[:space:]]*ok" <<<"$bs"'
+chk "nessalk boot-status healthy after rollback" 'grep -q "^health now:[[:space:]]*ok" <<<"$bs"'
 chk "snapper list works after rollback" 'snapper -c root list'
 chk "snapshot #$n still listed after rollback" 'snapper -c root list | grep -Eq "^[[:space:]]*$n[[:space:]]*[|]"'
 chk "GRUB snapshot menu still present after rollback reboot" 'grub_snapshots_ok'
-dj=$(graphite diagnose --json 2>/dev/null)
-chk "graphite diagnose --json still structured after rollback" 'python3 -c "import json,sys; assert isinstance(json.loads(sys.argv[1])[\"checks\"], list)" "$dj"'
+dj=$(nessalk diagnose --json 2>/dev/null)
+chk "nessalk diagnose --json still structured after rollback" 'python3 -c "import json,sys; assert isinstance(json.loads(sys.argv[1])[\"checks\"], list)" "$dj"'
 rm -f "$STATE"
 echo "E2E-PHASE3: DONE"
 sync; systemctl poweroff
@@ -440,7 +440,7 @@ count_checks() {  # count_checks LOG -> "pass fail"
 write_report() {
   local txt=$WORK/summary.txt
   {
-    echo "GraphiteOS E2E install + rollback smoke test"
+    echo "NessalkOS E2E install + rollback smoke test"
     echo "iso:            $ISO"
     echo "install method: $METHOD"
     echo "work dir:       $WORK"
@@ -477,7 +477,7 @@ phases = [
      "checks": checks(["phase3a-rollback.log", "phase3b-after-rollback.log"])},
 ]
 rep = {
-    "schema": "graphite-e2e-install-rollback/1",
+    "schema": "nessalk-e2e-install-rollback/1",
     "tool": "tools/e2e-install-rollback-test.sh",
     "iso": iso,
     "install_method": method,
@@ -532,12 +532,12 @@ else
   note "host tools: qemu-system-x86_64, qemu-img, python3, OVMF present"
   HOST_TOOLS_OK=1
 fi
-if extract_iso "$ISO" GRAPHITE/BOOT/X86_64/VMLINUZ-LINUX "$KDIR/vmlinuz-linux" &&
-   extract_iso "$ISO" GRAPHITE/BOOT/X86_64/INITRAMFS-LINUX.IMG "$KDIR/initramfs-linux.img"; then
-  note "ISO kernel + initramfs extracted (for direct UEFI kernel boot with graphite.autorun)"
+if extract_iso "$ISO" NESSALK/BOOT/X86_64/VMLINUZ-LINUX "$KDIR/vmlinuz-linux" &&
+   extract_iso "$ISO" NESSALK/BOOT/X86_64/INITRAMFS-LINUX.IMG "$KDIR/initramfs-linux.img"; then
+  note "ISO kernel + initramfs extracted (for direct UEFI kernel boot with nessalk.autorun)"
   KERNEL_OK=1
 else
-  note "could not extract the ISO kernel/initramfs (not a GraphiteOS ISO?)"
+  note "could not extract the ISO kernel/initramfs (not a NessalkOS ISO?)"
   KERNEL_OK=0
 fi
 
@@ -547,11 +547,11 @@ Planned run:
   disk:    qemu-img create -f qcow2 $DISK $DISK_SIZE G (sparse)
   phase 1: qemu-system-x86_64 -machine q35 -accel tcg,thread=multi -m $RAM -smp $CPUS (UEFI/OVMF), ISO attached,
            -kernel <ISO vmlinuz> -initrd <ISO initramfs>
-           -append "... console=ttyS0,115200 graphite.autorun=$HOST/phase1.sh systemd.mask=sddm.service"
-           guest: graphite-iso-install$( [[ $METHOD == network ]] && echo " --network-install") --disk /dev/vda --user $USER_NAME --serial-console --yes; poweroff
+           -append "... console=ttyS0,115200 nessalk.autorun=$HOST/phase1.sh systemd.mask=sddm.service"
+           guest: nessalk-iso-install$( [[ $METHOD == network ]] && echo " --network-install") --disk /dev/vda --user $USER_NAME --serial-console --yes; poweroff
            timeout ${TIMEOUT_INSTALL}s
   phase 2: boot $DISK only (no ISO), LUKS + serial login, phase2.sh as root; timeout ${TIMEOUT_BOOT}s
-  phase 3: boot $DISK only, phase3.sh: snapper pre-snapshot, break $CANARY, graphite rollback, reboot,
+  phase 3: boot $DISK only, phase3.sh: snapper pre-snapshot, break $CANARY, nessalk rollback, reboot,
            verify restored canary; timeout ${TIMEOUT_BOOT}s per boot
   http:    python3 -m http.server $PORT serving $WWW (guest reaches it as 10.0.2.2)
 EOF
@@ -603,7 +603,7 @@ phase_status() {  # phase_status LOG DONE_MARKER -> PASS/FAIL + detail
 note "phase 1: autoinstall (method $METHOD)"
 qemu-img create -q -f qcow2 "$DISK" "${DISK_SIZE}G"
 cp "$OVMF_VARS" "$VARS"
-APPEND="archisobasedir=graphite archisolabel=$LABEL console=tty0 console=ttyS0,115200 graphite.autorun=$HOST/phase1.sh graphite.tz=America/Toronto systemd.mask=sddm.service"
+APPEND="archisobasedir=nessalk archisolabel=$LABEL console=tty0 console=ttyS0,115200 nessalk.autorun=$HOST/phase1.sh nessalk.tz=America/Toronto systemd.mask=sddm.service"
 run_qemu "$WORK/logs/phase1-install.log" "$TIMEOUT_INSTALL" live phase1.sh \
   -kernel "$KDIR/vmlinuz-linux" -initrd "$KDIR/initramfs-linux.img" -append "$APPEND" -cdrom "$ISO" || true
 read -r P1 P1_DETAIL <<< "$(phase_status "$WORK/logs/phase1-install.log" 'E2E-PHASE1: DONE')"

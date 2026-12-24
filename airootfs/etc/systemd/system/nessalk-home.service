@@ -1,0 +1,10 @@
+[Unit]
+Description=Nessalk: set up the live user's home from /opt/nessalk (install.sh --live)
+Before=display-manager.service
+ConditionPathExists=/opt/nessalk/install.sh
+[Service]
+Type=oneshot
+StandardOutput=journal+console
+ExecStart=/usr/bin/bash /opt/nessalk/install.sh --live --user nessalk
+[Install]
+WantedBy=multi-user.target

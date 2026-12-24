@@ -1,13 +1,13 @@
 name: Bug report
-description: Report a bug or failed install in GraphiteOS (attach a graphite logs bundle)
+description: Report a bug or failed install in NessalkOS (attach a nessalk logs bundle)
 title: "[Bug] "
 labels: ["bug"]
 body:
   - type: markdown
     attributes:
       value: |
-        Please collect a diagnostic bundle before filing by running `graphite logs`
-        (writes `/tmp/graphite-logs-<timestamp>.tar.gz`, excluding passwords and secrets).
+        Please collect a diagnostic bundle before filing by running `nessalk logs`
+        (writes `/tmp/nessalk-logs-<timestamp>.tar.gz`, excluding passwords and secrets).
   - type: textarea
     id: summary
     attributes:
@@ -19,7 +19,7 @@ body:
     attributes:
       label: Steps to reproduce
       placeholder: |
-        1. Boot the GraphiteOS ISO ...
+        1. Boot the NessalkOS ISO ...
         2. Run ...
         3. Observe ...
     validations: {required: true}
@@ -31,12 +31,12 @@ body:
   - type: input
     id: version
     attributes:
-      label: GraphiteOS version / ISO filename
-      placeholder: "graphite-2026.12.14-x86_64.iso"
+      label: NessalkOS version / ISO filename
+      placeholder: "nessalk-2026.12.14-x86_64.iso"
     validations: {required: true}
   - type: textarea
     id: logs
     attributes:
-      label: Diagnostic logs (`graphite logs` / `journalctl -b -p err`)
-      description: Attach the tarball produced by `graphite logs` or paste relevant error lines below.
+      label: Diagnostic logs (`nessalk logs` / `journalctl -b -p err`)
+      description: Attach the tarball produced by `nessalk logs` or paste relevant error lines below.
       render: text

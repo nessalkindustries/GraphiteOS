@@ -1,5 +1,5 @@
 #!/bin/bash
-# Encrypted backups: graphite-backup (restic) + Settings backend 'backups' + Backups tab in Settings
+# Encrypted backups: nessalk-backup (restic) + Settings backend 'backups' + Backups tab in Settings
 # + systemd user units + packaging. Uses mocked restic and systemctl in a temporary HOME; also runs
 # a real restic round trip (init/backup/snapshots/restore/verify) when restic is installed.
 # Checks 0600 files, no secret leakage, all target types, input validation, retention and schedule.
@@ -7,8 +7,8 @@ set -u
 cd "$(dirname "$0")/.." || exit 1
 ok=0 fails=0; pass() { echo "ok   $1"; ok=$((ok+1)); }; fail() { echo "FAIL $1"; fails=$((fails+1)); }
 T=$(mktemp -d); trap 'rm -rf "$T"' EXIT
-B=graphite/bin/graphite-backup
-SB=graphite/bin/graphite-settings-backend
+B=nessalk/bin/nessalk-backup
+SB=nessalk/bin/nessalk-settings-backend
 M="$T/bin"; mkdir -p "$M" "$T/home" "$T/usb" "$T/usb2"
 LOG="$T/log"; : > "$LOG"
 PW='Sup3rSecret-pw!'
@@ -38,20 +38,20 @@ cat > "$M/systemctl" <<'MOCK'
 echo "systemctl $*" >> "$MOCK_LOG"
 state=$(cat "$MOCK_TIMER_STATE" 2>/dev/null || echo disabled)
 case "$*" in
-  *"enable --now graphite-backup.timer") echo enabled > "$MOCK_TIMER_STATE" ;;
-  *"disable --now graphite-backup.timer") echo disabled > "$MOCK_TIMER_STATE" ;;
-  *"is-enabled graphite-backup.timer") echo "$state"; [[ $state == enabled ]] || exit 1 ;;
-  *list-timers*) if [[ $state == enabled ]]; then echo '[{"unit":"graphite-backup.timer","next":1797900000000000,"last":0}]'; else echo '[]'; fi ;;
+  *"enable --now nessalk-backup.timer") echo enabled > "$MOCK_TIMER_STATE" ;;
+  *"disable --now nessalk-backup.timer") echo disabled > "$MOCK_TIMER_STATE" ;;
+  *"is-enabled nessalk-backup.timer") echo "$state"; [[ $state == enabled ]] || exit 1 ;;
+  *list-timers*) if [[ $state == enabled ]]; then echo '[{"unit":"nessalk-backup.timer","next":1797900000000000,"last":0}]'; else echo '[]'; fi ;;
 esac
 exit 0
 MOCK
 chmod +x "$M/restic" "$M/systemctl"
 export MOCK_LOG="$LOG" MOCK_TIMER_STATE="$T/timer" MOCK_FLAGS="$T"
-H="$T/home"; CFG="$H/.config/graphite"
-b() { HOME=$H XDG_CONFIG_HOME="$H/.config" XDG_STATE_HOME="$H/.local/state" GRAPHITE_BACKUP_RESTIC="$M/restic" \
-      GRAPHITE_BACKUP_SYSTEMCTL="$M/systemctl" python3 "$B" "$@" >"$T/out" 2>"$T/err"; echo $?; }
-sb() { HOME=$H XDG_CONFIG_HOME="$H/.config" XDG_STATE_HOME="$H/.local/state" GRAPHITE_BACKUP_RESTIC="$M/restic" \
-      GRAPHITE_BACKUP_SYSTEMCTL="$M/systemctl" bash "$SB" "$@" >"$T/out" 2>"$T/err"; echo $?; }
+H="$T/home"; CFG="$H/.config/nessalk"
+b() { HOME=$H XDG_CONFIG_HOME="$H/.config" XDG_STATE_HOME="$H/.local/state" NESSALK_BACKUP_RESTIC="$M/restic" \
+      NESSALK_BACKUP_SYSTEMCTL="$M/systemctl" python3 "$B" "$@" >"$T/out" 2>"$T/err"; echo $?; }
+sb() { HOME=$H XDG_CONFIG_HOME="$H/.config" XDG_STATE_HOME="$H/.local/state" NESSALK_BACKUP_RESTIC="$M/restic" \
+      NESSALK_BACKUP_SYSTEMCTL="$M/systemctl" bash "$SB" "$@" >"$T/out" 2>"$T/err"; echo $?; }
 js() { python3 -c "import json,sys; d=json.load(sys.stdin); sys.exit(0 if ($1) else 1)"; }
 leaks() { grep -rqF -- "$PW" "$T/out" "$T/err" "$LOG" "$H/.local/state" 2>/dev/null || grep -rqF -- "$SEC" "$T/out" "$T/err" "$LOG" 2>/dev/null || grep -rqF -- "$KID" "$T/out" "$T/err" "$LOG" 2>/dev/null; }
 noleak() { leaks && fail "$1: a secret appeared in output or logs" || pass "$1: no secret in output or logs"; }
@@ -82,7 +82,7 @@ rc=$(b configure --type local --target "$T/usb2"); [[ $rc == 2 ]] && pass "new t
 rc=$(printf '%s\n' "$PW" | b configure --type local --target "$T/usb" --password-stdin)
 [[ $rc == 0 ]] && grep -q 'same disk' "$T/out" && pass "configure warns when the target is on the same disk as /" || fail "same fs warn: $(cat "$T/out")"
 rc=$(b run); [[ $rc != 0 ]] && grep -q 'same disk' "$T/err" && pass "run refuses a same-disk target unless allowed" || fail "same fs run: $rc $(cat "$T/err")"
-js 'd["result"] == "failed"' < "$H/.local/state/graphite/backup-last.json" && pass "failed run recorded in backup-last.json" || fail "failed state"
+js 'd["result"] == "failed"' < "$H/.local/state/nessalk/backup-last.json" && pass "failed run recorded in backup-last.json" || fail "failed state"
 printf '%s\n' "$PW" | b configure --type local --target "$T/usb" --password-stdin --allow-same-filesystem >/dev/null
 rc=$(printf '%s\n' "$PW" | b configure --type local --target "$T/does-not-exist" --password-stdin); [[ $rc == 2 ]] && pass "local target must exist" || fail "missing local: $rc"
 mkdir -p "$T/ro"; chmod 555 "$T/ro"
@@ -109,8 +109,8 @@ touch "$T/init_exists"; rc=$(b init --json); rm -f "$T/init_exists"; [[ $rc == 0
 : > "$LOG"; rc=$(b run --json)
 [[ $rc == 0 ]] && js 'd["ok"] and d["snapshot"] == "0123abcd4567ef89"' < "$T/out" && pass "run backs up and reports the snapshot" || fail "run: $rc $(cat "$T/out") $(cat "$T/err")"
 grep -q 'forget --prune --keep-daily 7 --keep-weekly 2 --keep-monthly 6' "$LOG" && pass "retention: forget --prune with keep-daily/weekly/monthly" || fail "prune: $(cat "$LOG")"
-js 'd["result"] == "ok" and d["snapshot"] == "0123abcd4567ef89" and d["time"]' < "$H/.local/state/graphite/backup-last.json" && pass "last run recorded in backup-last.json" || fail "state: $(cat "$H/.local/state/graphite/backup-last.json")"
-[[ $(mode "$H/.local/state/graphite/backup-last.json") == 600 ]] && pass "backup-last.json is 0600" || fail "state mode"
+js 'd["result"] == "ok" and d["snapshot"] == "0123abcd4567ef89" and d["time"]' < "$H/.local/state/nessalk/backup-last.json" && pass "last run recorded in backup-last.json" || fail "state: $(cat "$H/.local/state/nessalk/backup-last.json")"
+[[ $(mode "$H/.local/state/nessalk/backup-last.json") == 600 ]] && pass "backup-last.json is 0600" || fail "state mode"
 noleak "run"
 rc=$(b status --json); js 'd["last"]["result"] == "ok"' < "$T/out" && pass "status shows the last backup" || fail "status last"
 rc=$(printf '%s\n' "$PW" | b configure --type local --target "$T/usb" --password-stdin --allow-same-filesystem --keep-daily 3 --keep-weekly 2 --keep-monthly 1)
@@ -132,17 +132,17 @@ js 'd["ok"] and [s["id"] for s in d["snapshots"]] == ["bbbb2222", "aaaa1111"]' <
 rc=$(b verify --dry-run --json); js 'd["dry_run"] and "read-data-subset=5%" in d["command"]' < "$T/out" && pass "verify --dry-run" || fail "verify dry"
 
 # ---- schedule
-: > "$LOG"; rc=$(b schedule enable --json); [[ $rc == 0 ]] && grep -q 'systemctl --user enable --now graphite-backup.timer' "$LOG" && js 'd["schedule"]["enabled"] and d["schedule"]["next"]' < "$T/out" && pass "schedule enable" || fail "sched enable: $rc $(cat "$T/out")"
+: > "$LOG"; rc=$(b schedule enable --json); [[ $rc == 0 ]] && grep -q 'systemctl --user enable --now nessalk-backup.timer' "$LOG" && js 'd["schedule"]["enabled"] and d["schedule"]["next"]' < "$T/out" && pass "schedule enable" || fail "sched enable: $rc $(cat "$T/out")"
 rc=$(b status --json); js 'd["schedule"]["enabled"]' < "$T/out" && pass "status shows the enabled schedule + next run" || fail "status sched"
 rc=$(b schedule status); grep -q 'Daily backups are on' "$T/out" && pass "schedule status" || fail "sched status: $(cat "$T/out")"
-: > "$LOG"; rc=$(b schedule disable); [[ $rc == 0 ]] && grep -q 'disable --now graphite-backup.timer' "$LOG" && pass "schedule disable" || fail "sched disable"
+: > "$LOG"; rc=$(b schedule disable); [[ $rc == 0 ]] && grep -q 'disable --now nessalk-backup.timer' "$LOG" && pass "schedule disable" || fail "sched disable"
 rc=$(b schedule bogus); [[ $rc == 2 ]] && pass "schedule rejects unknown action" || fail "sched bogus: $rc"
 
 # ---- sftp + s3
-rc=$(printf '%s\n' "$PW" | b configure --type sftp --target sftp:alice@nas.local:/volume1/graphite --password-stdin)
+rc=$(printf '%s\n' "$PW" | b configure --type sftp --target sftp:alice@nas.local:/volume1/nessalk --password-stdin)
 [[ $rc == 0 ]] && pass "configure sftp" || fail "sftp: $rc $(cat "$T/err")"
-rc=$(b status --json); js 'd["type"] == "sftp" and d["target"] == "sftp:a***@nas.local:/volume1/graphite"' < "$T/out" && pass "sftp destination is masked in status" || fail "sftp mask: $(cat "$T/out")"
-: > "$LOG"; rc=$(b run); [[ $rc == 0 ]] && grep -q 'restic -r sftp:alice@nas.local:/volume1/graphite backup' "$LOG" && pass "sftp backup runs" || fail "sftp run: $rc $(cat "$T/err")"
+rc=$(b status --json); js 'd["type"] == "sftp" and d["target"] == "sftp:a***@nas.local:/volume1/nessalk"' < "$T/out" && pass "sftp destination is masked in status" || fail "sftp mask: $(cat "$T/out")"
+: > "$LOG"; rc=$(b run); [[ $rc == 0 ]] && grep -q 'restic -r sftp:alice@nas.local:/volume1/nessalk backup' "$LOG" && pass "sftp backup runs" || fail "sftp run: $rc $(cat "$T/err")"
 rc=$(printf '%s\n%s\n%s\n' "$PW" "$KID" "$SEC" | b configure --type s3 --target s3:https://acct123.r2.cloudflarestorage.com/mybucket/laptop --password-stdin --s3-key-id-stdin --s3-secret-stdin)
 [[ $rc == 0 ]] && pass "configure s3 / R2 (password + keys on stdin)" || fail "s3: $rc $(cat "$T/err")"
 [[ $(mode "$CFG/backup.env") == 600 ]] && grep -q '^AWS_SECRET_ACCESS_KEY=' "$CFG/backup.env" && pass "s3 keys stored in backup.env (0600)" || fail "s3 env"
@@ -152,7 +152,7 @@ noleak "s3 status"
 : > "$LOG"; rc=$(b run --json); [[ $rc == 0 ]] && grep -q 'aws_env=yes' "$LOG" && pass "s3 backup passes keys through the environment" || fail "s3 run: $rc $(cat "$T/err") $(cat "$LOG")"
 noleak "s3 run"
 rc=$(b run --dry-run); noleak "s3 dry-run"
-rc=$(printf '%s\n' "$PW" | env AWS_ACCESS_KEY_ID=$KID AWS_SECRET_ACCESS_KEY=$SEC HOME=$H GRAPHITE_BACKUP_RESTIC="$M/restic" GRAPHITE_BACKUP_SYSTEMCTL="$M/systemctl" python3 "$B" configure --type s3 --target s3:https://s3.us-east-1.amazonaws.com/bucketx --password-stdin >"$T/out" 2>"$T/err"; echo $?)
+rc=$(printf '%s\n' "$PW" | env AWS_ACCESS_KEY_ID=$KID AWS_SECRET_ACCESS_KEY=$SEC HOME=$H NESSALK_BACKUP_RESTIC="$M/restic" NESSALK_BACKUP_SYSTEMCTL="$M/systemctl" python3 "$B" configure --type s3 --target s3:https://s3.us-east-1.amazonaws.com/bucketx --password-stdin >"$T/out" 2>"$T/err"; echo $?)
 [[ $rc == 0 ]] && pass "configure s3 with keys from the environment" || fail "s3 env keys: $rc $(cat "$T/err")"
 noleak "s3 env keys"
 rc=$(printf '%s\n' "$PW" | b configure --type s3 --target s3:https://s3.example.com/other --password-stdin)
@@ -194,8 +194,8 @@ badrestore "restore over the home folder" --snapshot latest --target "$H"
 badrestore "restore over /" --snapshot latest --target /
 rc=$(b frobnicate); [[ $rc == 2 ]] && pass "unknown command exits 2" || fail "unknown cmd: $rc"
 rc=$(b status --json --bogus); [[ $rc == 2 ]] && js 'd["ok"] is False' < "$T/out" && pass "unknown option with --json gives a JSON error" || fail "bogus opt: $rc $(cat "$T/out")"
-! grep -rn 'shell=True\|os\.system\|os\.popen' "$B" >/dev/null && pass "graphite-backup never invokes a shell" || fail "shell invocation"
-head -1 "$B" | grep -q python3 && pass "graphite-backup is Python" || fail "shebang"
+! grep -rn 'shell=True\|os\.system\|os\.popen' "$B" >/dev/null && pass "nessalk-backup never invokes a shell" || fail "shell invocation"
+head -1 "$B" | grep -q python3 && pass "nessalk-backup is Python" || fail "shebang"
 
 # ---- Settings backend
 printf '%s\n' "$PW" | b configure --type local --target "$T/usb" --password-stdin --allow-same-filesystem >/dev/null
@@ -218,16 +218,16 @@ rc=$(sb backups dance); [[ $rc == 2 ]] && pass "backend: unknown backups command
 rc=$(sb backups run --force); [[ $rc == 2 ]] && pass "backend: unexpected run option rejected" || fail "backend run opt: $rc"
 
 # ---- systemd units
-S=graphite/assets/systemd/user/graphite-backup.service; U=graphite/assets/systemd/user/graphite-backup.timer
-grep -qx 'Type=oneshot' $S && grep -qx 'ExecStart=/usr/bin/graphite-backup run' $S && grep -qx 'Nice=15' $S && grep -qx 'IOSchedulingClass=idle' $S && pass "service: oneshot, graphite-backup run, Nice=15, idle IO" || fail "service content"
+S=nessalk/assets/systemd/user/nessalk-backup.service; U=nessalk/assets/systemd/user/nessalk-backup.timer
+grep -qx 'Type=oneshot' $S && grep -qx 'ExecStart=/usr/bin/nessalk-backup run' $S && grep -qx 'Nice=15' $S && grep -qx 'IOSchedulingClass=idle' $S && pass "service: oneshot, nessalk-backup run, Nice=15, idle IO" || fail "service content"
 grep -qx 'OnCalendar=daily' $U && grep -qx 'Persistent=true' $U && grep -qx 'RandomizedDelaySec=15m' $U && grep -qx 'WantedBy=timers.target' $U && pass "timer: daily, persistent, 15m randomized delay, timers.target" || fail "timer content"
 if command -v systemd-analyze >/dev/null; then
-  out=$(systemd-analyze verify --user "$PWD/$S" "$PWD/$U" 2>&1 | grep -v 'graphite-backup is not executable\|/run/systemd' )
+  out=$(systemd-analyze verify --user "$PWD/$S" "$PWD/$U" 2>&1 | grep -v 'nessalk-backup is not executable\|/run/systemd' )
   [[ -z $out ]] && pass "systemd-analyze verify: units parse cleanly" || fail "systemd-analyze: $out"
 else echo "skip systemd-analyze (not installed)"; fi
 
 # ---- QML Backups tab
-Q=graphite/config/quickshell/graphite-settings/shell.qml
+Q=nessalk/config/quickshell/nessalk-settings/shell.qml
 python3 - "$Q" <<'PY' && pass "Settings QML balanced (strings + comments skipped)" || fail "QML unbalanced"
 import sys
 s = open(sys.argv[1], encoding="utf-8").read()
@@ -259,26 +259,26 @@ grep -q 'Field { id: bkPw; secret: true' "$Q" && grep -q 'Field { id: bkKey; sec
 grep -q 'root.actStdin(args, secret' "$Q" && pass "configure secrets sent over stdin" || fail "configure stdin"
 grep -q 'bkPw.text = ""; bkKey.text = ""; bkSecret.text = ""' "$Q" && pass "secret fields are cleared after saving" || fail "clear fields"
 for p in appearance displays wifi bluetooth audio power updates store apps about; do grep -q "\[\"$p\", " "$Q" && pass "existing page kept: $p" || fail "page $p lost"; done
-! grep -rqE 'pkill -x qs|pgrep -x qs' graphite/config/quickshell/graphite-settings "$B" "$SB" && pass "no forbidden pkill/pgrep -x qs" || fail "forbidden qs kill"
+! grep -rqE 'pkill -x qs|pgrep -x qs' nessalk/config/quickshell/nessalk-settings "$B" "$SB" && pass "no forbidden pkill/pgrep -x qs" || fail "forbidden qs kill"
 
 # ---- CLI, packaging, migration, docs
-grep -q 'backup|backups)' graphite/bin/graphite && HOME=$H ./graphite/bin/graphite backup status --json | js 'd["ok"]' && pass "'graphite backup' runs graphite-backup" || fail "graphite backup wiring"
-grep -qx restic graphite/packages/base.txt && pass "restic in packages/base.txt" || fail "restic missing from base.txt"
-awk 'NF != 1 && !/^#/ { bad=1 } END { exit bad }' graphite/packages/base.txt && pass "base.txt: one package per line" || fail "base.txt format"
-[[ $(grep -cx restic graphite/packages/base.txt) == 1 ]] && pass "restic listed once" || fail "restic duplicated"
-P=graphite/pkgs/graphite-config/PKGBUILD
-[[ $(sed -n 's/^pkgrel=//p' $P) -ge 42 ]] && pass "graphite-config pkgrel >= 42" || fail "pkgrel"
-grep -q 'usr/lib/systemd/user' $P && grep -q 'graphite-backup.timer' $P && pass "PKGBUILD installs the user units" || fail "pkgbuild units"
-grep -q 'for f in "$src"/bin/\*' $P && pass "PKGBUILD installs every bin/ script (graphite-backup included)" || fail "pkgbuild bin"
-MIG=$(ls graphite/migrations/1798100000.sh 2>/dev/null); [[ -n $MIG ]] && grep -q 000143e1e3c12057b9280406c7b940faa3f3331df574057511dec7bf41d3b133 $MIG && pass "migration updates the Settings window for existing users" || fail "migration"
+grep -q 'backup|backups)' nessalk/bin/nessalk && HOME=$H ./nessalk/bin/nessalk backup status --json | js 'd["ok"]' && pass "'nessalk backup' runs nessalk-backup" || fail "nessalk backup wiring"
+grep -qx restic nessalk/packages/base.txt && pass "restic in packages/base.txt" || fail "restic missing from base.txt"
+awk 'NF != 1 && !/^#/ { bad=1 } END { exit bad }' nessalk/packages/base.txt && pass "base.txt: one package per line" || fail "base.txt format"
+[[ $(grep -cx restic nessalk/packages/base.txt) == 1 ]] && pass "restic listed once" || fail "restic duplicated"
+P=nessalk/pkgs/nessalk-config/PKGBUILD
+[[ $(sed -n 's/^pkgrel=//p' $P) -ge 42 ]] && pass "nessalk-config pkgrel >= 42" || fail "pkgrel"
+grep -q 'usr/lib/systemd/user' $P && grep -q 'nessalk-backup.timer' $P && pass "PKGBUILD installs the user units" || fail "pkgbuild units"
+grep -q 'for f in "$src"/bin/\*' $P && pass "PKGBUILD installs every bin/ script (nessalk-backup included)" || fail "pkgbuild bin"
+MIG=$(ls nessalk/migrations/1798100000.sh 2>/dev/null); [[ -n $MIG ]] && grep -q 000143e1e3c12057b9280406c7b940faa3f3331df574057511dec7bf41d3b133 $MIG && pass "migration updates the Settings window for existing users" || fail "migration"
 [[ -f docs/backups.md ]] && grep -q 'backup.env' docs/backups.md && pass "docs/backups.md" || fail "docs"
-git diff --quiet origin/main -- graphite/agent graphite/pkgs/graphite-agent graphite/assets/quickshell/graphite-welcome 2>/dev/null && pass "parallel-PR paths untouched" || fail "touched parallel paths"
+git diff --quiet origin/main -- nessalk/agent nessalk/pkgs/nessalk-agent nessalk/assets/quickshell/nessalk-welcome 2>/dev/null && pass "parallel-PR paths untouched" || fail "touched parallel paths"
 
 # ---- real restic round trip (only if restic is installed)
 if command -v restic >/dev/null; then
   R="$T/real"; mkdir -p "$R/home/docs" "$R/repo" "$R/home/.cache"
   echo hello > "$R/home/docs/a.txt"; echo cache > "$R/home/.cache/c"
-  rb() { HOME="$R/home" XDG_CONFIG_HOME="$R/home/.config" XDG_STATE_HOME="$R/home/.local/state" GRAPHITE_BACKUP_SYSTEMCTL="$M/systemctl" python3 "$B" "$@" >"$T/out" 2>"$T/err"; echo $?; }
+  rb() { HOME="$R/home" XDG_CONFIG_HOME="$R/home/.config" XDG_STATE_HOME="$R/home/.local/state" NESSALK_BACKUP_SYSTEMCTL="$M/systemctl" python3 "$B" "$@" >"$T/out" 2>"$T/err"; echo $?; }
   rc=$(printf '%s\n' "$PW" | rb configure --type local --target "$R/repo" --password-stdin --allow-same-filesystem --include "$R/home")
   rc2=$(rb init); [[ $rc == 0 && $rc2 == 0 && -f $R/repo/config ]] && pass "real restic: init created an encrypted repository" || fail "real init: $rc $rc2 $(cat "$T/err")"
   rc=$(rb run --json); [[ $rc == 0 ]] && pass "real restic: run" || fail "real run: $(cat "$T/err")"

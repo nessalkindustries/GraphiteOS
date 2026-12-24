@@ -1,12 +1,12 @@
 #!/bin/bash
-# graphite-agent-helper dependency/protected/repo guards, with a stubbed pacman and snapshot (no root, no pacman needed).
+# nessalk-agent-helper dependency/protected/repo guards, with a stubbed pacman and snapshot (no root, no pacman needed).
 # Covers: install pulling a protected or non-official dependency, reinstall (was unchecked), remove taking
 # protected orphans with it. The root-only real-pacman checks stay in tests/agent-check.sh.
 set -u
 cd "$(dirname "$0")/.." || exit 1
 exec python3 - <<'PY'
 import importlib.machinery, importlib.util, io, json, shutil, sys, contextlib
-loader = importlib.machinery.SourceFileLoader("helper", "graphite/agent/graphite-agent-helper")
+loader = importlib.machinery.SourceFileLoader("helper", "nessalk/agent/nessalk-agent-helper")
 spec = importlib.util.spec_from_loader("helper", loader); h = importlib.util.module_from_spec(spec); loader.exec_module(h)
 ok = fails = 0
 def check(name, cond, extra=""):
@@ -48,8 +48,8 @@ PLAN[("vlc",)] = (0, "extra/vlc\nextra/libass\n", "")
 r, c = call("install", "1", "vlc"); check("install: plain package with official deps goes ahead", r.get("ok") and changed() and ["SNAPSHOT"] in calls, r)
 PLAN[("vlc",)] = (0, "extra/vlc\nextra/pipewire\n", "")
 r, c = call("install", "1", "vlc"); check("install: a dependency that is a protected package (pipewire) is refused before the snapshot", not r["ok"] and "protected" in r["error"] and "pipewire" in r["error"] and not changed() and ["SNAPSHOT"] not in calls, r)
-PLAN[("vlc",)] = (0, "extra/vlc\ngraphite/graphite-config\n", "")
-r, c = call("install", "1", "vlc"); check("install: a dependency from the [graphite] repo is refused", not r["ok"] and not changed(), r)
+PLAN[("vlc",)] = (0, "extra/vlc\nnessalk/nessalk-config\n", "")
+r, c = call("install", "1", "vlc"); check("install: a dependency from the [nessalk] repo is refused", not r["ok"] and not changed(), r)
 PLAN[("vlc",)] = (0, "extra/vlc\ncustom/foo\n", "")
 r, c = call("install", "1", "vlc"); check("install: a dependency from an unknown repo is refused", not r["ok"] and "custom" in r["error"] and not changed(), r)
 PLAN[("vlc",)] = (1, "", "error: target not found: vlc\n")
@@ -64,7 +64,7 @@ r, c = call("reinstall", "1", "--deps", "-", "linux-zen"); check("reinstall: pro
 r, c = call("reinstall", "1", "--deps", "mesa", "vlc"); check("reinstall: protected name in --deps refused (no -D --asdeps on it)", not r["ok"] and "protected" in r["error"] and not changed(), r)
 PLAN[("evil",)] = (0, "extra/evil\nextra/systemd\n", "")
 r, c = call("reinstall", "1", "--deps", "-", "evil"); check("reinstall: pulling a protected dependency refused", not r["ok"] and "systemd" in r["error"] and not changed(), r)
-PLAN[("aur-thing",)] = (0, "graphite/aur-thing\n", "")
+PLAN[("aur-thing",)] = (0, "nessalk/aur-thing\n", "")
 r, c = call("reinstall", "1", "--deps", "-", "aur-thing"); check("reinstall: package from a non-official repo refused", not r["ok"] and not changed(), r)
 
 # remove

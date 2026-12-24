@@ -1,7 +1,8 @@
 # Last tested
 
 Passing runs only, newest last. See docs/updates.md for what each profile covers and what it does not.
-"Live Arch" = `graphite update` / `pacman -Syu` ran against the live Arch mirrors that day; the ISO
+"Live Arch" = `nessalk update` (formerly `graphite update`) / `pacman -Syu` ran against the live Arch mirrors that day; the ISO
+Historical rows below were tested under the former GraphiteOS name before the rename to NessalkOS.
 install itself uses the archive day shown.
 
 | Date | Commit | Profile | Checks | ISO | ISO archive day | Live Arch update tested | Note |

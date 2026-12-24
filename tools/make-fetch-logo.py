@@ -1,14 +1,14 @@
 #!/usr/bin/env python3
-"""Fastfetch logo: the GraphiteOS Design 3 mark as truecolor half-block text (works in any
+"""Fastfetch logo: the NessalkOS Design 3 mark as truecolor half-block text (works in any
 terminal/TTY with truecolor; no image protocol). Each cell is '▀' with fg = upper pixel,
 bg = lower pixel. Rendered straight from the master SVG (tools/design3_mark.py).
-usage: make-fetch-logo.py [OUT.txt] [cols]      (defaults: graphite/assets/fastfetch/logo.txt, 32)"""
+usage: make-fetch-logo.py [OUT.txt] [cols]      (defaults: nessalk/assets/fastfetch/logo.txt, 32)"""
 import os, sys
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import design3_mark as G
 from PIL import Image
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-out = sys.argv[1] if len(sys.argv) > 1 else os.path.join(ROOT, "graphite", "assets", "fastfetch", "logo.txt")
+out = sys.argv[1] if len(sys.argv) > 1 else os.path.join(ROOT, "nessalk", "assets", "fastfetch", "logo.txt")
 cols = int(sys.argv[2]) if len(sys.argv) > 2 else 32
 big = G.mark(1024); big = big.crop(big.getbbox())
 rows2 = max(2, round(cols * big.height / big.width) // 2 * 2)   # half blocks: square pixels

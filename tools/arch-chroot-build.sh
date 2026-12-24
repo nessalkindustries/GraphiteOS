@@ -1,22 +1,22 @@
 #!/usr/bin/env bash
-# Build the real Graphite packages with makepkg on a non-Arch box ($0: an official Arch bootstrap
+# Build the real Nessalk packages with makepkg on a non-Arch box ($0: an official Arch bootstrap
 # tarball unpacked into a directory, entered with chroot inside a private mount namespace, so the
 # host is not changed: no host mounts survive, nothing is installed on the host).
 #   tools/arch-chroot-build.sh setup                  download + verify + unpack the bootstrap, install base-devel
-#   GRAPHITE_PKGS="graphite-config" tools/arch-chroot-build.sh build [OUT_DIR]
+#   NESSALK_PKGS="nessalk-config" tools/arch-chroot-build.sh build [OUT_DIR]
 #                                                     makepkg + repo-add via tools/build-repo.sh (default OUT_DIR: out/chroot-repo)
 #   tools/arch-chroot-build.sh shell                  interactive shell in the chroot
 #   tools/arch-chroot-build.sh clean                  delete the chroot
 # Needs: root (sudo -n), tar + zstd, curl, util-linux (unshare). Uses ~1.5 GB for the chroot.
-# Env: GRAPHITE_CHROOT (default /workspace/archroot-build, keep it OUTSIDE dist/build/out/.cache
-#      folders that a box reset wipes), GRAPHITE_PKGS (default: all packages), SOURCE_DATE_EPOCH
-#      (default: last commit time), GRAPHITE_PKGREL_BUMP (as build-repo.sh).
+# Env: NESSALK_CHROOT (default /workspace/archroot-build, keep it OUTSIDE dist/build/out/.cache
+#      folders that a box reset wipes), NESSALK_PKGS (default: all packages), SOURCE_DATE_EPOCH
+#      (default: last commit time), NESSALK_PKGREL_BUMP (as build-repo.sh).
 # Builds are UNSIGNED: sign them afterwards on the machine that holds the key (docs/package-repo.md).
 set -euo pipefail
 cd "$(dirname "$0")/.."
-ROOTBASE=${GRAPHITE_CHROOT:-/workspace/archroot-build}
+ROOTBASE=${NESSALK_CHROOT:-/workspace/archroot-build}
 R=$ROOTBASE/root.x86_64
-MIRROR=${GRAPHITE_CHROOT_MIRROR:-https://geo.mirror.pkgbuild.com}
+MIRROR=${NESSALK_CHROOT_MIRROR:-https://geo.mirror.pkgbuild.com}
 SUDO=""; [[ $EUID -eq 0 ]] || SUDO="sudo -n"
 die() { echo "arch-chroot-build: $*" >&2; exit 1; }
 
@@ -55,7 +55,7 @@ build() {
   $SUDO rm -rf "$R/src" "$R/repo"; $SUDO mkdir -p "$R/src" "$R/repo"
   # tracked files of the current working tree (includes uncommitted edits, excludes untracked and .git)
   git ls-files -z | tar --null -T - -cf - | $SUDO tar -xf - -C "$R/src"
-  enter /bin/bash -c "set -e; cd /src && REPO_OUT=/repo SOURCE_DATE_EPOCH=$SOURCE_DATE_EPOCH GRAPHITE_PKGS='${GRAPHITE_PKGS:-}' GRAPHITE_PKGREL_BUMP='${GRAPHITE_PKGREL_BUMP:-}' GRAPHITE_SRCDEST=/var/cache/srcdest tools/build-repo.sh"
+  enter /bin/bash -c "set -e; cd /src && REPO_OUT=/repo SOURCE_DATE_EPOCH=$SOURCE_DATE_EPOCH NESSALK_PKGS='${NESSALK_PKGS:-}' NESSALK_PKGREL_BUMP='${NESSALK_PKGREL_BUMP:-}' NESSALK_SRCDEST=/var/cache/srcdest tools/build-repo.sh"
   mkdir -p "$out"; $SUDO cp -a "$R/repo/." "$out/"; $SUDO chown -R "$(id -u):$(id -g)" "$out"
   { echo "built-in-chroot: $(enter /bin/bash -c 'pacman -Q pacman | tr " " "-"')"; echo "SOURCE_DATE_EPOCH=$SOURCE_DATE_EPOCH"; } > "$out/chroot-build-info.txt"
   ls -1 "$out"

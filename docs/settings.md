@@ -1,8 +1,8 @@
-# Graphite Settings
+# Nessalk Settings
 
-Open **Graphite Settings** with `Super+I`, from the launcher, or with `graphite-settings`.
-It is a Quickshell app (`~/.config/quickshell/graphite-settings/shell.qml`). If Quickshell is not
-installed, `graphite-settings` says so and you can use the command line instead.
+Open **Nessalk Settings** with `Super+I`, from the launcher, or with `nessalk-settings`.
+It is a Quickshell app (`~/.config/quickshell/nessalk-settings/shell.qml`). If Quickshell is not
+installed, `nessalk-settings` says so and you can use the command line instead.
 
 ## Pages
 
@@ -29,38 +29,38 @@ ask for confirmation first.
 Appearance, global display scale and input settings:
 
 ```
-graphite settings get
-graphite settings set kb_layout de
+nessalk settings get
+nessalk settings set kb_layout de
 ```
 
-The system pages use `graphite-settings-backend`, which prints one JSON object per call and
+The system pages use `nessalk-settings-backend`, which prints one JSON object per call and
 validates every argument (unknown values, shell metacharacters and out-of-range numbers are
 rejected with exit status 2):
 
 ```
-graphite-settings-backend displays
-graphite-settings-backend display-set DP-2 2560x1440@59.95 1920x0 1.5
-graphite-settings-backend display-reset [OUTPUT]
-graphite-settings-backend wifi [--rescan]
-graphite-settings-backend wifi-connect SSID        # password read from stdin
-graphite-settings-backend wifi-forget SSID --yes
-graphite-settings-backend bluetooth
-graphite-settings-backend bluetooth-scan 8
-graphite-settings-backend bluetooth-pair AA:BB:CC:DD:EE:FF
-graphite-settings-backend audio
-graphite-settings-backend audio-volume sink 40 55
-graphite-settings-backend power
-graphite-settings-backend power-profile balanced
-graphite-settings-backend updates
-graphite-settings-backend update-check
-graphite-settings-backend rollback 3 --yes        # asks for your password through pkexec
+nessalk-settings-backend displays
+nessalk-settings-backend display-set DP-2 2560x1440@59.95 1920x0 1.5
+nessalk-settings-backend display-reset [OUTPUT]
+nessalk-settings-backend wifi [--rescan]
+nessalk-settings-backend wifi-connect SSID        # password read from stdin
+nessalk-settings-backend wifi-forget SSID --yes
+nessalk-settings-backend bluetooth
+nessalk-settings-backend bluetooth-scan 8
+nessalk-settings-backend bluetooth-pair AA:BB:CC:DD:EE:FF
+nessalk-settings-backend audio
+nessalk-settings-backend audio-volume sink 40 55
+nessalk-settings-backend power
+nessalk-settings-backend power-profile balanced
+nessalk-settings-backend updates
+nessalk-settings-backend update-check
+nessalk-settings-backend rollback 3 --yes        # asks for your password through pkexec
 ```
 
 ### Displays
 
-Per-display rules are stored in `~/.config/graphite/monitors.conf` and written into a marked block
-(`# >>> graphite displays >>>` … `# <<< graphite displays <<<`) at the end of
-`~/.config/graphite/settings.conf` and `settings.lua`, which Hyprland already loads last.
+Per-display rules are stored in `~/.config/nessalk/monitors.conf` and written into a marked block
+(`# >>> nessalk displays >>>` … `# <<< nessalk displays <<<`) at the end of
+`~/.config/nessalk/settings.conf` and `settings.lua`, which Hyprland already loads last.
 Changing another setting in the Settings app keeps that block. Changes are also applied live.
 
 ### Wi-Fi passwords
@@ -71,8 +71,8 @@ so it never appears on a command line (`ps`) or in logs.
 
 ### Updates and rollback
 
-The Updates page reads `graphite boot-status` (Milestone 1 boot health check) and lists Snapper
-snapshots of `/`. **Update now** opens a terminal running `sudo graphite update`, which takes a
-snapshot first. **Roll back** runs `pkexec graphite rollback N` after confirmation; the polkit
+The Updates page reads `nessalk boot-status` (Milestone 1 boot health check) and lists Snapper
+snapshots of `/`. **Update now** opens a terminal running `sudo nessalk update`, which takes a
+snapshot first. **Roll back** runs `pkexec nessalk rollback N` after confirmation; the polkit
 dialog asks for your password. Reboot afterwards. If the snapshot list is unavailable, run
-`graphite snapshots` in a terminal.
+`nessalk snapshots` in a terminal.

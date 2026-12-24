@@ -3,13 +3,13 @@
 # Installer finish-step check (no VM, no root). The last install step used to run a bare
 # "umount -R /mnt", so a leftover chrooted helper (gpg-agent) made it fail with "target is busy"
 # and the installer then reported "nothing was installed". finish_unmount now kills leftovers and
-# retries. Extracts the real functions from graphite-iso-install and runs them against stubs.
+# retries. Extracts the real functions from nessalk-iso-install and runs them against stubs.
 set -u
 R=$(cd "$(dirname "$0")/.." && pwd); ok=0; fails=0
 pass() { echo "ok   $1"; ok=$((ok+1)); }
 fail() { echo "FAIL $1"; fails=$((fails+1)); }
 check() { if eval "$2"; then pass "$1"; else fail "$1"; fi; }
-S=$R/graphite/bin/graphite-iso-install
+S=$R/nessalk/bin/nessalk-iso-install
 
 T=$(mktemp -d); trap 'rm -rf "$T"' EXIT; mkdir "$T/bin"
 printf '#!/bin/sh\n:\n' > "$T/bin/sleep"
