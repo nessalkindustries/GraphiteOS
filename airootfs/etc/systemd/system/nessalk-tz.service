@@ -1,0 +1,10 @@
+[Unit]
+Description=Nessalk live: set timezone from nessalk.tz= kernel parameter
+ConditionKernelCommandLine=nessalk.tz
+DefaultDependencies=no
+Before=sysinit.target time-set.target
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/bash -c 'tz=$(sed -n "s/.*nessalk\.tz=\\([^ ]*\\).*/\\1/p" /proc/cmdline); [ -e "/usr/share/zoneinfo/$tz" ] && ln -sf "/usr/share/zoneinfo/$tz" /etc/localtime'
+[Install]
+WantedBy=sysinit.target

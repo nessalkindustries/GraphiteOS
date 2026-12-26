@@ -1,15 +1,15 @@
 #!/bin/bash
-# Graphite Store (Quickshell app store): catalog schema + strict package validation, the JSON
+# Nessalk Store (Quickshell app store): catalog schema + strict package validation, the JSON
 # backend (catalog, bundles, search, plan, install/remove --dry-run), mocked pacman/flatpak/snapper/
-# pkexec runs (snapshot before install, abort when the snapshot fails), launcher + `graphite store`,
+# pkexec runs (snapshot before install, abort when the snapshot fails), launcher + `nessalk store`,
 # structural QML checks (Design 3 light/dark logo, theme tokens, confirmation dialog), the .desktop
 # entry and packaging. No root, no network, no compositor needed.
 set -u
 cd "$(dirname "$0")/.." || exit 1
 ok=0 fails=0; pass() { echo "ok   $1"; ok=$((ok+1)); }; fail() { echo "FAIL $1"; fails=$((fails+1)); }
 T=$(mktemp -d); trap 'rm -rf "$T"' EXIT
-B=$PWD/graphite/bin/graphite-store-backend
-CAT=graphite/assets/store/catalog.json
+B=$PWD/nessalk/bin/nessalk-store-backend
+CAT=nessalk/assets/store/catalog.json
 
 # ---- catalog schema + validation
 python3 - "$CAT" <<'PY' && pass "catalog: valid JSON, every entry has id/name/summary/category/source/package/icon/description" || fail "catalog schema"
@@ -42,7 +42,7 @@ for b in d["bundles"]:
     for p in b["packages"]:
         assert good(p["source"], p["package"]), p
 PY
-python3 - "$CAT" <<'PY' && pass "bundles: Gaming (steam lutris mangohud gamemode discord + graphite-gaming libs), Developer, Creator" || fail "bundles content"
+python3 - "$CAT" <<'PY' && pass "bundles: Gaming (steam lutris mangohud gamemode discord + nessalk-gaming libs), Developer, Creator" || fail "bundles content"
 import json, sys
 d = json.load(open(sys.argv[1]))
 b = {x["id"]: [p["package"] for p in x["packages"]] for x in d["bundles"]}
@@ -52,7 +52,7 @@ for p in ["lib32-mangohud", "lib32-gamemode", "wine", "winetricks", "gamescope"]
 assert b["bundle-developer"] == ["code", "docker", "docker-compose", "git", "ripgrep", "fd", "lazygit", "tmux"]
 assert b["bundle-creator"] == ["obs-studio", "gimp", "inkscape", "blender", "kdenlive", "audacity"]
 PY
-python3 - "$CAT" graphite/packages/gaming.txt <<'PY' && pass "Gaming bundle matches graphite/packages/gaming.txt (graphite-gaming)" || fail "gaming bundle vs gaming.txt"
+python3 - "$CAT" nessalk/packages/gaming.txt <<'PY' && pass "Gaming bundle matches nessalk/packages/gaming.txt (nessalk-gaming)" || fail "gaming bundle vs gaming.txt"
 import json, sys
 d = json.load(open(sys.argv[1]))
 g = {l.split("#")[0].strip() for l in open(sys.argv[2]) if l.split("#")[0].strip()}
@@ -96,7 +96,7 @@ printf '42\n' > "$T/snapn"; printf '41\n42\n' > "$T/snaps"
 printf 'git\npython\n' > "$T/pk"; : > "$T/fp"
 printf 'root\n' > "$T/snapconf"
 export MOCK_LOG=$LOG MOCK_PK=$T/pk MOCK_FP=$T/fp MOCK_SNAPN=$T/snapn MOCK_SNAPS=$T/snaps
-run() { env PATH="$M:$PATH" HOME="$T/home" GRAPHITE_SNAPPER_CONFIG="$T/snapconf" GRAPHITE_STORE_PROTECTED="$PWD/graphite/system/usr/share/graphite/protected-packages" "$@"; }
+run() { env PATH="$M:$PATH" HOME="$T/home" NESSALK_SNAPPER_CONFIG="$T/snapconf" NESSALK_STORE_PROTECTED="$PWD/nessalk/system/usr/share/nessalk/protected-packages" "$@"; }
 jq_() { python3 -c "import json,sys; d=json.load(sys.stdin); sys.exit(0 if ($1) else 1)"; }
 reset() { : > "$LOG"; printf 'git\npython\n' > "$T/pk"; : > "$T/fp"; printf '42\n' > "$T/snapn"; printf '41\n42\n' > "$T/snaps"; }
 
@@ -125,14 +125,14 @@ MOCK_FLATHUB=1 run "$B" catalog --category Installed | jq_ 'any(i["id"] == "spot
 
 # ---- dry runs
 reset
-run "$B" install blender --dry-run | jq_ 'd["dry_run"] and d["plan"]["snapshot_label"] == "graphite-store: install Blender" and d["plan"]["commands"] == ["pkexec snapper -c root create -c number -p -d graphite-store: install Blender", "pkexec pacman -S --needed --noconfirm -- blender"]' && pass "install --dry-run: snapshot label + exact pacman command" || fail "install dry-run"
-run "$B" install bundle-gaming --dry-run | jq_ 'd["plan"]["kind"] == "bundle" and d["plan"]["snapshot_label"] == "graphite-store: install Gaming" and d["plan"]["commands"][-1] == "pkexec pacman -S --needed --noconfirm -- steam lutris mangohud lib32-mangohud gamemode lib32-gamemode wine winetricks gamescope discord"' && pass "bundle install --dry-run plans one snapshot + one pacman transaction" || fail "bundle dry-run"
+run "$B" install blender --dry-run | jq_ 'd["dry_run"] and d["plan"]["snapshot_label"] == "nessalk-store: install Blender" and d["plan"]["commands"] == ["pkexec snapper -c root create -c number -p -d nessalk-store: install Blender", "pkexec pacman -S --needed --noconfirm -- blender"]' && pass "install --dry-run: snapshot label + exact pacman command" || fail "install dry-run"
+run "$B" install bundle-gaming --dry-run | jq_ 'd["plan"]["kind"] == "bundle" and d["plan"]["snapshot_label"] == "nessalk-store: install Gaming" and d["plan"]["commands"][-1] == "pkexec pacman -S --needed --noconfirm -- steam lutris mangohud lib32-mangohud gamemode lib32-gamemode wine winetricks gamescope discord"' && pass "bundle install --dry-run plans one snapshot + one pacman transaction" || fail "bundle dry-run"
 run "$B" install bundle-developer --dry-run | jq_ '"git" not in [p["package"] for p in d["plan"]["packages"]] and any(p["package"] == "git" for p in d["plan"]["already"])' && pass "bundle install skips packages already installed" || fail "bundle skip installed"
 run "$B" install spotify --dry-run | jq_ 'd["plan"]["commands"][-1] == "flatpak install --user -y --noninteractive flathub -- com.spotify.Client"' && pass "Flatpak install --dry-run plans flatpak install from flathub" || fail "flatpak dry-run"
 run "$B" install flatpak:com.spotify.Client --dry-run | jq_ 'd["ok"]' && pass "flatpak:ID form accepted" || fail "flatpak: prefix"
 run "$B" install pacman:htop --dry-run | jq_ 'd["plan"]["packages"][0]["package"] == "htop"' && pass "pacman:NAME form accepted (search results)" || fail "pacman: prefix"
-run "$B" remove git --dry-run | jq_ 'd["plan"]["snapshot_label"] == "graphite-store: remove Git" and d["plan"]["commands"][-1] == "pkexec pacman -Rs --noconfirm -- git"' && pass "remove --dry-run: pre-remove snapshot + pacman -Rs" || fail "remove dry-run"
-run "$B" plan install bundle-creator | jq_ 'd["plan"]["snapshot_label"] == "graphite-store: install Creator"' && pass "plan install (confirmation preview) returns the plan" || fail "plan"
+run "$B" remove git --dry-run | jq_ 'd["plan"]["snapshot_label"] == "nessalk-store: remove Git" and d["plan"]["commands"][-1] == "pkexec pacman -Rs --noconfirm -- git"' && pass "remove --dry-run: pre-remove snapshot + pacman -Rs" || fail "remove dry-run"
+run "$B" plan install bundle-creator | jq_ 'd["plan"]["snapshot_label"] == "nessalk-store: install Creator"' && pass "plan install (confirmation preview) returns the plan" || fail "plan"
 run "$B" install blender --dry-run --no-snapshot | jq_ 'd["plan"]["snapshot_label"] is None and len(d["plan"]["commands"]) == 1' && pass "--no-snapshot drops the snapshot from the plan" || fail "no-snapshot plan"
 [[ ! -s $LOG ]] || ! grep -qE 'snapper|pacman -(S|Rs)( |$)|flatpak (install|uninstall)' "$LOG" && pass "dry runs never call snapper, pacman -S/-Rs or flatpak install" || fail "dry-run side effects: $(cat "$LOG")"
 
@@ -155,7 +155,7 @@ run "$B" install blender > "$T/o"; rc=$?
 [[ $rc == 0 ]] && jq_ 'd["ok"] and d["snapshot"]["status"] == "taken" and d["snapshot"]["number"] == 43' < "$T/o" && pass "install blender: snapshot #43 taken" || fail "install run: $(cat "$T/o")"
 s=$(grep -n 'snapper -c root create' "$LOG" | head -1 | cut -d: -f1); p=$(grep -n 'pacman -S --needed' "$LOG" | head -1 | cut -d: -f1)
 [[ -n $s && -n $p && $s -lt $p ]] && pass "snapshot is taken BEFORE pacman installs" || fail "ordering: $(cat "$LOG")"
-grep -q 'pkexec snapper -c root create -c number -p -d graphite-store: install Blender' "$LOG" && pass "snapshot via pkexec with label 'graphite-store: install Blender'" || fail "snapshot label/pkexec"
+grep -q 'pkexec snapper -c root create -c number -p -d nessalk-store: install Blender' "$LOG" && pass "snapshot via pkexec with label 'nessalk-store: install Blender'" || fail "snapshot label/pkexec"
 grep -q 'pkexec pacman -S --needed --noconfirm -- blender' "$LOG" && pass "install via pkexec pacman -S --needed --noconfirm" || fail "pacman install cmd"
 grep -qx blender "$T/pk" && pass "package recorded as installed" || fail "not installed"
 
@@ -170,7 +170,7 @@ reset
 MOCK_SNAP_FAIL=1 run "$B" install blender --no-snapshot > "$T/o"; rc=$?
 [[ $rc == 0 ]] && grep -q 'pacman -S' "$LOG" && ! grep -q 'snapper -c root create' "$LOG" && pass "--no-snapshot installs without a snapshot" || fail "no-snapshot run"
 reset
-env PATH="$M:$PATH" HOME="$T/home" GRAPHITE_SNAPPER_CONFIG="$T/none" "$B" install blender > "$T/o"; rc=$?
+env PATH="$M:$PATH" HOME="$T/home" NESSALK_SNAPPER_CONFIG="$T/none" "$B" install blender > "$T/o"; rc=$?
 [[ $rc == 0 ]] && jq_ 'd["snapshot"]["status"] == "unavailable" and "no Snapper root config" in d["message"]' < "$T/o" && pass "Snapper unavailable: installs and records it honestly" || fail "snapper unavailable: $(cat "$T/o")"
 reset
 MOCK_PACMAN_FAIL=1 run "$B" install blender > "$T/o"; rc=$?
@@ -178,12 +178,12 @@ MOCK_PACMAN_FAIL=1 run "$B" install blender > "$T/o"; rc=$?
 
 reset
 run "$B" install bundle-developer > "$T/o"; rc=$?
-[[ $rc == 0 ]] && grep -q 'graphite-store: install Developer' "$LOG" && grep -q 'pacman -S --needed --noconfirm -- code docker docker-compose ripgrep fd lazygit tmux' "$LOG" && pass "Developer bundle installs the missing packages in one transaction after its snapshot" || fail "bundle run: $(cat "$LOG")"
+[[ $rc == 0 ]] && grep -q 'nessalk-store: install Developer' "$LOG" && grep -q 'pacman -S --needed --noconfirm -- code docker docker-compose ripgrep fd lazygit tmux' "$LOG" && pass "Developer bundle installs the missing packages in one transaction after its snapshot" || fail "bundle run: $(cat "$LOG")"
 
 reset
 run "$B" remove git > "$T/o"; rc=$?
 s=$(grep -n 'snapper -c root create' "$LOG" | head -1 | cut -d: -f1); p=$(grep -n 'pacman -Rs' "$LOG" | head -1 | cut -d: -f1)
-[[ $rc == 0 && -n $s && -n $p && $s -lt $p ]] && grep -q 'graphite-store: remove Git' "$LOG" && pass "remove: pre-remove snapshot first, then pacman -Rs" || fail "remove run: $(cat "$LOG")"
+[[ $rc == 0 && -n $s && -n $p && $s -lt $p ]] && grep -q 'nessalk-store: remove Git' "$LOG" && pass "remove: pre-remove snapshot first, then pacman -Rs" || fail "remove run: $(cat "$LOG")"
 reset
 MOCK_SNAP_FAIL=1 run "$B" remove git > "$T/o"; rc=$?
 [[ $rc == 1 ]] && ! grep -q 'pacman -Rs' "$LOG" && pass "remove aborts when the snapshot fails" || fail "remove abort"
@@ -207,16 +207,16 @@ run "$B" enable-flatpak --dry-run | jq_ 'd["dry_run"] and "flatpak remote-add --
 run "$B" status | jq_ 'd["ok"] and "snapshots_available" in d' && pass "status reports availability" || fail "status"
 
 # ---- launcher + CLI
-L=graphite/bin/graphite-store
-[[ -x $L && -x $B ]] && pass "graphite-store and graphite-store-backend are executable" || fail "exec bits"
+L=nessalk/bin/nessalk-store
+[[ -x $L && -x $B ]] && pass "nessalk-store and nessalk-store-backend are executable" || fail "exec bits"
 env PATH="$T/empty:/usr/bin:/bin" HOME="$T/home" "$L" open 2> "$T/o"; rc=$?
 [[ $rc == 1 ]] && grep -q 'needs Quickshell' "$T/o" && pass "launcher falls back clearly when qs is missing" || fail "launcher fallback rc=$rc"
-PATH="$PWD/graphite/bin:$PATH" graphite store bundles | jq_ 'len(d["bundles"]) == 3' && pass "graphite store bundles -> backend" || fail "graphite store"
-graphite/bin/graphite help | grep -q '^  store ' && pass "graphite help lists store" || fail "help store"
-"$L" bundles | jq_ 'd["ok"]' && pass "graphite-store bundles -> backend" || fail "launcher passthrough"
+PATH="$PWD/nessalk/bin:$PATH" nessalk store bundles | jq_ 'len(d["bundles"]) == 3' && pass "nessalk store bundles -> backend" || fail "nessalk store"
+nessalk/bin/nessalk help | grep -q '^  store ' && pass "nessalk help lists store" || fail "help store"
+"$L" bundles | jq_ 'd["ok"]' && pass "nessalk-store bundles -> backend" || fail "launcher passthrough"
 
 # ---- QML structure
-Q=graphite/config/quickshell/graphite-store/shell.qml
+Q=nessalk/config/quickshell/nessalk-store/shell.qml
 python3 - "$Q" <<'PY' && pass "QML braces/brackets/parens balanced (strings + comments skipped)" || fail "QML unbalanced"
 import sys
 s = open(sys.argv[1], encoding="utf-8").read()
@@ -243,37 +243,37 @@ PY
 for imp in 'import Quickshell' 'import Quickshell.Io' 'import QtQuick' 'import QtQuick.Layouts'; do
   grep -qx "$imp" "$Q" && pass "QML has $imp" || fail "missing $imp"
 done
-grep -q 'title: "Graphite Store"' "$Q" && grep -q 'target: "store"' "$Q" && pass "window title Graphite Store + IPC target store" || fail "title/ipc"
-[[ $(grep -c 'Colors.background.hslLightness > 0.5 ? "file:///usr/share/icons/hicolor/scalable/apps/graphiteos-light.svg"' "$Q") -ge 1 ]] \
-  && grep -q 'graphiteos.svg"' "$Q" && pass "Design 3 light/dark logo switching (graphiteos-light.svg on light themes)" || fail "logo switching"
-cmp <(grep -o 'Colors.background.hslLightness > 0.5 ? "file:///usr/share/icons/hicolor/scalable/apps/graphiteos-light.svg"' graphite/config/quickshell/graphite-bar/shell.qml | head -1) \
-    <(grep -o 'Colors.background.hslLightness > 0.5 ? "file:///usr/share/icons/hicolor/scalable/apps/graphiteos-light.svg"' "$Q" | head -1) && pass "logo switch identical to the bar" || fail "logo differs from bar"
+grep -q 'title: "Nessalk Store"' "$Q" && grep -q 'target: "store"' "$Q" && pass "window title Nessalk Store + IPC target store" || fail "title/ipc"
+[[ $(grep -c 'Colors.background.hslLightness > 0.5 ? "file:///usr/share/icons/hicolor/scalable/apps/nessalkos-light.svg"' "$Q") -ge 1 ]] \
+  && grep -q 'nessalkos.svg"' "$Q" && pass "Design 3 light/dark logo switching (nessalkos-light.svg on light themes)" || fail "logo switching"
+cmp <(grep -o 'Colors.background.hslLightness > 0.5 ? "file:///usr/share/icons/hicolor/scalable/apps/nessalkos-light.svg"' nessalk/config/quickshell/nessalk-bar/shell.qml | head -1) \
+    <(grep -o 'Colors.background.hslLightness > 0.5 ? "file:///usr/share/icons/hicolor/scalable/apps/nessalkos-light.svg"' "$Q" | head -1) && pass "logo switch identical to the bar" || fail "logo differs from bar"
 miss=""; for tok in background surface overlay foreground muted accent accentText red; do grep -q "Colors.$tok\b" "$Q" || miss="$miss $tok"; done
 [[ -z $miss ]] && pass "QML uses the theme tokens (colors.json / Colors.qml)" || fail "missing theme tokens:$miss"
 ! grep -qE '"#[0-9a-fA-F]{6}"' <(grep -v '#99000000' "$Q") && pass "no hard-coded palette colours (only the dialog scrim)" || fail "hard-coded colours"
 for c in Featured Bundles "Browsers & Comms" Development Gaming Creative Utilities Installed; do
   grep -q "\[\"$c\", " "$Q" && pass "sidebar category: $c" || fail "sidebar $c missing"
 done
-grep -q 'searchField' "$Q" && grep -q '"graphite-store-backend", "search"' "$Q" && pass "live search bar wired to backend search" || fail "search bar"
+grep -q 'searchField' "$Q" && grep -q '"nessalk-store-backend", "search"' "$Q" && pass "live search bar wired to backend search" || fail "search bar"
 grep -q 'label: card.modelData.source_label' "$Q" && grep -q '"Flatpak" : "Arch"' "$Q" && pass "app cards show the Arch / Flatpak source badge" || fail "source badge"
 grep -q 'root.askChange("install", card.modelData)' "$Q" && grep -q 'root.askChange("remove", card.modelData)' "$Q" && pass "app cards have Install / Remove" || fail "install/remove buttons"
 grep -q 'installed_count + " / " + bc.modelData.total_count + " installed"' "$Q" && pass "bundle cards show the installed pill + progress" || fail "bundle pill"
-grep -q 'confirmOpen' "$Q" && grep -q '"graphite-store-backend", "plan"' "$Q" && grep -q 'A Btrfs snapshot' "$Q" && pass "confirmation preview dialog with the pre-install Btrfs snapshot notice" || fail "confirm dialog"
-grep -q '"graphite-store-backend", root.confirmAction' "$Q" && pass "confirmed action runs through the backend" || fail "confirm action"
+grep -q 'confirmOpen' "$Q" && grep -q '"nessalk-store-backend", "plan"' "$Q" && grep -q 'A Btrfs snapshot' "$Q" && pass "confirmation preview dialog with the pre-install Btrfs snapshot notice" || fail "confirm dialog"
+grep -q '"nessalk-store-backend", root.confirmAction' "$Q" && pass "confirmed action runs through the backend" || fail "confirm action"
 ! grep -qE '(^|[^a-z-])(pacman|snapper|flatpak)"?,? *"?-' "$Q" && pass "QML never calls pacman/snapper/flatpak directly" || fail "QML calls tools directly"
-! grep -rqE 'pkill -x qs|pgrep -x qs' graphite/config/quickshell/graphite-store graphite/bin/graphite-store && pass "no forbidden pkill/pgrep -x qs" || fail "forbidden qs kill"
+! grep -rqE 'pkill -x qs|pgrep -x qs' nessalk/config/quickshell/nessalk-store nessalk/bin/nessalk-store && pass "no forbidden pkill/pgrep -x qs" || fail "forbidden qs kill"
 
 # ---- desktop entry + packaging
-D=graphite/assets/store/graphite-store.desktop
-grep -qx 'Name=Graphite Store' "$D" && grep -qx 'Categories=System;PackageManager;' "$D" && grep -qx 'Exec=graphite-store' "$D" && pass ".desktop: Name=Graphite Store, Categories=System;PackageManager;" || fail ".desktop fields"
+D=nessalk/assets/store/nessalk-store.desktop
+grep -qx 'Name=Nessalk Store' "$D" && grep -qx 'Categories=System;PackageManager;' "$D" && grep -qx 'Exec=nessalk-store' "$D" && pass ".desktop: Name=Nessalk Store, Categories=System;PackageManager;" || fail ".desktop fields"
 if command -v desktop-file-validate >/dev/null; then desktop-file-validate "$D" >/dev/null 2>&1 && pass "desktop-file-validate passes" || fail "desktop-file-validate"; else echo "skip desktop-file-validate"; fi
-P=graphite/pkgs/graphite-config/PKGBUILD
-pr=$(sed -n "s/^pkgrel=//p" "$P"); [[ $pr =~ ^[0-9]+$ ]] && (( pr >= 41 )) && pass "graphite-config pkgrel >= 41 ($pr)" || fail "pkgrel"
-grep -q 'assets/store/catalog.json' "$P" && grep -q 'usr/share/applications/graphite-store.desktop' "$P" && pass "PKGBUILD installs catalog + .desktop" || fail "PKGBUILD store files"
-[[ -f graphite/config/quickshell/graphite-store/shell.qml ]] && pass "store QML under config/quickshell (copied to /etc/skel by the PKGBUILD)" || fail "qml location"
-[[ -f graphite/migrations/1798012800.sh ]] && bash -n graphite/migrations/1798012800.sh && pass "migration adds the store window for existing users" || fail "migration"
-grep -q 'graphite-store/Colors.qml' graphite/bin/graphite-theme && pass "graphite-theme writes the store palette" || fail "theme palette"
-[[ -f docs/store.md ]] && grep -q 'graphite-store-backend' docs/store.md && grep -qi 'snapshot' docs/store.md && pass "docs/store.md documents the store" || fail "docs"
+P=nessalk/pkgs/nessalk-config/PKGBUILD
+pr=$(sed -n "s/^pkgrel=//p" "$P"); [[ $pr =~ ^[0-9]+$ ]] && (( pr >= 41 )) && pass "nessalk-config pkgrel >= 41 ($pr)" || fail "pkgrel"
+grep -q 'assets/store/catalog.json' "$P" && grep -q 'usr/share/applications/nessalk-store.desktop' "$P" && pass "PKGBUILD installs catalog + .desktop" || fail "PKGBUILD store files"
+[[ -f nessalk/config/quickshell/nessalk-store/shell.qml ]] && pass "store QML under config/quickshell (copied to /etc/skel by the PKGBUILD)" || fail "qml location"
+[[ -f nessalk/migrations/1798012800.sh ]] && bash -n nessalk/migrations/1798012800.sh && pass "migration adds the store window for existing users" || fail "migration"
+grep -q 'nessalk-store/Colors.qml' nessalk/bin/nessalk-theme && pass "nessalk-theme writes the store palette" || fail "theme palette"
+[[ -f docs/store.md ]] && grep -q 'nessalk-store-backend' docs/store.md && grep -qi 'snapshot' docs/store.md && pass "docs/store.md documents the store" || fail "docs"
 python3 -c 'import ast,sys; ast.parse(open(sys.argv[1]).read())' "$B" && pass "backend parses as Python" || fail "backend syntax"
 
 echo "store-check ok=$ok fails=$fails"; exit $((fails>0))

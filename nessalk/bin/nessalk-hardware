@@ -1,0 +1,517 @@
+#!/usr/bin/env python3
+"""Nessalk hardware: everyday hardware readiness (printers, fingerprint, Secure Boot, monitors/docks).
+
+  nessalk-hardware status [--json]
+  nessalk-hardware printers status|enable|discover [--dry-run] [--json]
+  nessalk-hardware fingerprint status|enroll|verify|list [--json]
+  nessalk-hardware secureboot status|setup-plan [--json]
+  nessalk-hardware monitors status|apply-dock [--dry-run] [--json]
+
+Read-only by default. Changes only happen when asked:
+  printers enable   pkexec systemctl enable --now cups.socket avahi-daemon.service (asks for your password)
+  monitors apply-dock  clamshell/dock layout through hyprctl (never leaves the laptop panel off
+                       when no external monitor is connected)
+Secure Boot keys are never created or enrolled here: setup-plan only prints the safe steps.
+fingerprint enroll/verify are interactive and run in your terminal.
+Every command is run as an argument list (never through a shell). Exit: 0 ok, 1 failed, 2 invalid input.
+Test hooks: NESSALK_HW_ROOT (prefix for /etc, /proc, /sys paths), NESSALK_HW_BIN (helper dir first on PATH lookup).
+"""
+import glob
+import json
+import os
+import pwd
+import re
+import shutil
+import subprocess
+import sys
+
+ROOT = os.environ.get("NESSALK_HW_ROOT", "")
+MONITOR_RE = re.compile(r"\A[A-Za-z0-9][A-Za-z0-9._-]{0,63}\Z")
+INTERNAL_RE = re.compile(r"\A(eDP|LVDS|DSI)")
+STATE_REL = os.path.join(".local", "state", "nessalk", "dock-disabled")
+
+
+class Invalid(Exception):
+    pass
+
+
+def rp(path):
+    return ROOT + path
+
+
+def run(argv, timeout=30, interactive=False):
+    bindir = os.environ.get("NESSALK_HW_BIN")
+    if bindir and os.path.isfile(os.path.join(bindir, argv[0])):
+        argv = [os.path.join(bindir, argv[0])] + list(argv[1:])
+    try:
+        if interactive:
+            return subprocess.run(argv, timeout=timeout, check=False).returncode, "", ""
+        p = subprocess.run(argv, stdin=subprocess.DEVNULL, capture_output=True, text=True,
+                           timeout=timeout, check=False)
+        return p.returncode, p.stdout, p.stderr
+    except FileNotFoundError:
+        return 127, "", f"{argv[0]}: not found"
+    except subprocess.TimeoutExpired:
+        return 124, "", f"{argv[0]}: timed out"
+    except OSError as e:
+        return 126, "", str(e)
+
+
+def have(tool):
+    bindir = os.environ.get("NESSALK_HW_BIN")
+    if bindir and os.access(os.path.join(bindir, tool), os.X_OK):
+        return True
+    return shutil.which(tool) is not None
+
+
+def read(path):
+    try:
+        with open(rp(path), encoding="utf-8", errors="replace") as f:
+            return f.read()
+    except OSError:
+        return ""
+
+
+def username():
+    try:
+        return pwd.getpwuid(os.getuid()).pw_name
+    except KeyError:
+        return os.environ.get("USER", "")
+
+
+def unit_state(unit):
+    if not have("systemctl"):
+        return {"active": "unknown", "enabled": "unknown"}
+    _, a, _ = run(["systemctl", "is-active", unit])
+    _, e, _ = run(["systemctl", "is-enabled", unit])
+    return {"active": a.strip() or "unknown", "enabled": e.strip() or "unknown"}
+
+
+# ------------------------------------------------------------------ printers
+def nss_mdns():
+    for line in read("/etc/nsswitch.conf").splitlines():
+        line = line.split("#", 1)[0]
+        if line.strip().startswith("hosts:"):
+            toks = line.split()[1:]
+            return {"configured": any(t.startswith("mdns") for t in toks), "hosts": toks}
+    return {"configured": False, "hosts": []}
+
+
+def printers_status():
+    cups_installed = have("lpstat") or os.path.exists(rp("/usr/bin/cupsd"))
+    cups = unit_state("cups.socket")
+    if cups["active"] != "active":
+        svc = unit_state("cups.service")
+        if svc["active"] == "active":
+            cups = svc
+    avahi_installed = have("avahi-browse") or os.path.exists(rp("/usr/bin/avahi-daemon"))
+    avahi = unit_state("avahi-daemon.service")
+    mdns = nss_mdns()
+    queues = []
+    if have("lpstat"):
+        rc, so, _ = run(["lpstat", "-e"])
+        if rc == 0:
+            queues = [l.strip() for l in so.splitlines() if l.strip()][:50]
+    ready = cups["active"] == "active" and avahi["active"] == "active" and mdns["configured"]
+    if not cups_installed:
+        summary = "Printing not installed (package cups)"
+    elif ready:
+        summary = "Printing ready" + (f" ({len(queues)} printer(s))" if queues else "")
+    else:
+        missing = []
+        if cups["active"] != "active":
+            missing.append("CUPS not running")
+        if avahi["active"] != "active":
+            missing.append("Avahi (mDNS) not running")
+        if not mdns["configured"]:
+            missing.append("nss-mdns not in nsswitch.conf")
+        summary = "Printing needs setup: " + ", ".join(missing)
+    return {"installed": cups_installed, "cups": cups, "avahi_installed": avahi_installed, "avahi": avahi,
+            "nss_mdns": mdns, "mdns_installed": os.path.exists(rp("/usr/lib/libnss_mdns.so.2"))
+            or os.path.exists(rp("/usr/lib/libnss_mdns_minimal.so.2")),
+            "queues": queues, "ready": ready, "summary": summary}
+
+
+def printers_enable(dry):
+    cmds = [["pkexec", "systemctl", "enable", "--now", "cups.socket"],
+            ["pkexec", "systemctl", "enable", "--now", "avahi-daemon.service"]]
+    notes = []
+    if not nss_mdns()["configured"]:
+        notes.append("nsswitch.conf hosts: has no mdns_minimal entry. Add it manually (needs root): "
+                     "hosts: mymachines mdns_minimal [NOTFOUND=return] resolve [!UNAVAIL=return] files myhostname dns")
+    notes.append("queues are not created automatically; use 'nessalk-hardware printers discover' and add the printer in Settings or http://localhost:631")
+    if dry:
+        return {"ok": True, "dry_run": True, "commands": [" ".join(c) for c in cmds], "notes": notes}, 0
+    results = []
+    for c in cmds:
+        rc, so, se = run(c, timeout=300)
+        results.append({"command": " ".join(c), "rc": rc, "error": (se or so).strip()[:300] if rc else ""})
+    ok = all(r["rc"] == 0 for r in results)
+    return {"ok": ok, "results": results, "notes": notes, "status": printers_status()}, (0 if ok else 1)
+
+
+def printers_discover():
+    found = []
+    if have("avahi-browse"):
+        for svc in ("_ipp._tcp", "_ipps._tcp", "_pdl-datastream._tcp"):
+            rc, so, _ = run(["avahi-browse", "-rtp", svc], timeout=20)
+            if rc != 0:
+                continue
+            for line in so.splitlines():
+                f = line.split(";")
+                if len(f) >= 9 and f[0] == "=":
+                    found.append({"name": f[3].replace("\\032", " "), "service": f[4], "host": f[6],
+                                  "address": f[7], "port": f[8], "via": "avahi"})
+    local = []
+    if have("lpinfo"):
+        rc, so, _ = run(["lpinfo", "-v"], timeout=30)
+        if rc == 0:
+            local = [l.strip() for l in so.splitlines() if l.strip()][:100]
+    seen, uniq = set(), []
+    for f in found:
+        k = (f["name"], f["address"])
+        if k not in seen:
+            seen.add(k)
+            uniq.append(f)
+    return {"ok": True, "network_printers": uniq, "devices": local,
+            "summary": f"{len(uniq)} network printer(s) found" if uniq else "No network printers found (is avahi-daemon running?)"}
+
+
+# ------------------------------------------------------------------ fingerprint
+def fingerprint_hardware():
+    devs = []
+    if have("lsusb"):
+        rc, so, _ = run(["lsusb"])
+        if rc == 0:
+            for line in so.splitlines():
+                if re.search(r"fingerprint|finger print", line, re.I):
+                    devs.append(line.strip()[:160])
+    return devs
+
+
+def enrolled():
+    if not have("fprintd-list"):
+        return None, "fprintd not installed"
+    rc, so, se = run(["fprintd-list", username()], timeout=20)
+    text = so + se
+    if "No devices available" in text or rc == 127:
+        return None, "no fingerprint reader"
+    fingers = [l.strip().lstrip("- ").strip() for l in so.splitlines() if l.strip().startswith("-")]
+    return fingers, ""
+
+
+def pam_fingerprint():
+    files = []
+    for p in sorted(glob.glob(rp("/etc/pam.d/*"))):
+        for line in read(p[len(ROOT):] if ROOT else p).splitlines():
+            if "pam_fprintd.so" in line and not line.strip().startswith("#"):
+                files.append(os.path.basename(p))
+                break
+    return files
+
+
+def fingerprint_status():
+    fingers, why = enrolled()
+    usb = fingerprint_hardware()
+    pam = pam_fingerprint()
+    present = fingers is not None or bool(usb)
+    if not have("fprintd-list"):
+        summary = "fprintd not installed"
+    elif not present:
+        summary = "No fingerprint reader detected"
+    elif fingers:
+        summary = f"Fingerprint reader ready, {len(fingers)} finger(s) enrolled"
+    else:
+        summary = "Fingerprint reader detected, no fingers enrolled"
+    return {"installed": have("fprintd-list"), "reader": present, "usb": usb,
+            "enrolled": fingers or [], "pam_files": pam, "pam_enabled": bool(pam),
+            "summary": summary + ("" if pam or not present else " (fingerprint login not enabled in PAM)")}
+
+
+def fingerprint_action(action):
+    if not have("fprintd-list"):
+        return {"ok": False, "error": "fprintd is not installed (package fprintd)"}, 1
+    fingers, why = enrolled()
+    if fingers is None:
+        return {"ok": False, "error": f"no fingerprint reader available ({why})"}, 1
+    if action == "list":
+        return {"ok": True, "enrolled": fingers}, 0
+    tool = "fprintd-enroll" if action == "enroll" else "fprintd-verify"
+    if not sys.stdin.isatty():
+        return {"ok": True, "interactive": True,
+                "message": f"Run 'nessalk hardware fingerprint {action}' in a terminal: it runs {tool}, which asks you to touch the reader.",
+                "command": tool}, 0
+    print(f"Starting {tool}. Touch the fingerprint reader when asked.", file=sys.stderr)
+    rc, _, _ = run([tool], timeout=300, interactive=True)
+    return {"ok": rc == 0, "action": action, "rc": rc}, (0 if rc == 0 else 1)
+
+
+# ------------------------------------------------------------------ secure boot
+def efivar(name):
+    files = glob.glob(rp(f"/sys/firmware/efi/efivars/{name}-8be4df61-*"))
+    if not files:
+        return None
+    try:
+        with open(files[0], "rb") as f:
+            data = f.read(5)
+        return data[4] if len(data) >= 5 else None
+    except OSError:
+        return None
+
+
+def secureboot_status():
+    uefi = os.path.isdir(rp("/sys/firmware/efi"))
+    sb, sm = (efivar("SecureBoot"), efivar("SetupMode")) if uefi else (None, None)
+    sbctl = have("sbctl")
+    keys = os.path.isdir(rp("/var/lib/sbctl/keys")) or os.path.isdir(rp("/usr/share/secureboot/keys"))
+    sbctl_text = ""
+    if sbctl:
+        rc, so, se = run(["sbctl", "status"])
+        sbctl_text = (so or se).strip()[:2000]
+    if not uefi:
+        summary = "Legacy BIOS boot: Secure Boot not available"
+    elif sb == 1:
+        summary = "Secure Boot enabled"
+    elif sb == 0:
+        summary = "Secure Boot disabled (optional: nessalk hardware secureboot setup-plan)"
+    else:
+        summary = "Secure Boot state not reported by the firmware"
+    return {"uefi": uefi, "enabled": sb == 1 if sb is not None else None,
+            "setup_mode": sm == 1 if sm is not None else None, "sbctl_installed": sbctl,
+            "keys_created": keys, "sbctl_status": sbctl_text, "summary": summary}
+
+
+def secureboot_plan():
+    st = secureboot_status()
+    steps = [
+        "Back up your data and make sure you can enter the firmware setup (UEFI) of this machine.",
+        "sudo pacman -S --needed sbctl",
+        "nessalk secureboot plan            # shows exactly what setup does on Nessalk (GRUB modules are embedded)",
+        "Reboot into firmware setup and clear/reset the Secure Boot keys so the firmware is in Setup Mode.",
+        "sudo nessalk secureboot setup --microsoft   # signs GRUB + kernels first, verifies, and enrolls keys last",
+        "#   (it runs: sbctl create-keys; sign GRUB and kernels; sbctl verify; sbctl enroll-keys --microsoft)",
+        "Reboot, enable Secure Boot in firmware setup, then check: nessalk secureboot status",
+        "# later kernel/GRUB updates are re-signed by sbctl's pacman hook; manual re-sign: sudo sbctl sign-all",
+    ]
+    warnings = [
+        "Never enroll keys while the boot chain is unsigned: the firmware would refuse to boot it.",
+        "Keep the Microsoft keys (--microsoft): GPU option ROMs and dual-boot Windows need them.",
+        "If you use full-disk encryption with a TPM, changing Secure Boot state can require your recovery key.",
+        "Nessalk never creates or enrolls Secure Boot keys automatically.",
+    ]
+    if not st["uefi"]:
+        warnings.insert(0, "This machine booted in legacy BIOS mode: Secure Boot is not available.")
+    return {"ok": True, "status": st, "steps": steps, "warnings": warnings, "preferred": "nessalk secureboot setup --microsoft"}
+
+
+# ------------------------------------------------------------------ monitors / dock
+def hypr_monitors():
+    if not have("hyprctl"):
+        return None
+    rc, so, _ = run(["hyprctl", "monitors", "all", "-j"])
+    if rc != 0:
+        rc, so, _ = run(["hyprctl", "monitors", "-j"])
+    if rc != 0:
+        return None
+    try:
+        mons = json.loads(so)
+    except ValueError:
+        return None
+    out = []
+    for m in mons if isinstance(mons, list) else []:
+        if isinstance(m, dict) and MONITOR_RE.match(str(m.get("name", ""))):
+            out.append({"name": m["name"], "disabled": bool(m.get("disabled", False)),
+                        "width": m.get("width"), "height": m.get("height"),
+                        "refresh": round(float(m.get("refreshRate") or 0), 2), "scale": m.get("scale"),
+                        "internal": bool(INTERNAL_RE.match(m["name"]))})
+    return out
+
+
+def lid_state():
+    states = [read(p[len(ROOT):] if ROOT else p).strip() for p in sorted(glob.glob(rp("/proc/acpi/button/lid/*/state")))]
+    if not states:
+        return "none"
+    return "closed" if any("closed" in s for s in states) else "open"
+
+
+def state_file():
+    base = os.environ.get("XDG_STATE_HOME") or os.path.join(os.path.expanduser("~"), ".local", "state")
+    return os.path.join(base, "nessalk", "dock-disabled")
+
+
+def remembered():
+    try:
+        with open(state_file(), encoding="utf-8") as f:
+            return [l.strip() for l in f if MONITOR_RE.match(l.strip())]
+    except OSError:
+        return []
+
+
+def remember(names):
+    p = state_file()
+    os.makedirs(os.path.dirname(p), exist_ok=True)
+    with open(p, "w", encoding="utf-8") as f:
+        f.write("".join(n + "\n" for n in names))
+
+
+def monitors_status():
+    mons = hypr_monitors()
+    lid = lid_state()
+    if mons is None:
+        return {"available": False, "lid": lid, "monitors": [], "summary": "Hyprland is not running (no monitor info)"}
+    ext = [m for m in mons if not m["internal"]]
+    internal = [m for m in mons if m["internal"]]
+    summary = f"{len([m for m in mons if not m['disabled']])} active display(s)"
+    if internal:
+        summary += ", laptop panel " + ("off" if all(m["disabled"] for m in internal) else "on")
+    if ext:
+        summary += f", {len(ext)} external"
+    if lid != "none":
+        summary += f", lid {lid}"
+    return {"available": True, "lid": lid, "monitors": mons, "external_connected": bool(ext),
+            "remembered_disabled": remembered(), "summary": summary}
+
+
+def apply_dock(dry):
+    mons = hypr_monitors()
+    lid = lid_state()
+    if mons is None:
+        return {"ok": False, "error": "Hyprland is not running (hyprctl monitors failed)", "lid": lid}, 1
+    internal = [m for m in mons if m["internal"]]
+    external = [m for m in mons if not m["internal"] and not m["disabled"]]
+    plan, kept = [], remembered()
+    if lid == "closed" and external:
+        for m in internal:
+            if not m["disabled"]:
+                plan.append((m["name"], "disable"))
+                if m["name"] not in kept:
+                    kept.append(m["name"])
+        mode = "clamshell"
+    else:
+        # lid open, no lid, or lid closed with NO external monitor: the internal panel must be on.
+        # Only panels this tool disabled are re-enabled, so a panel the user turned off in Settings stays off.
+        names = {m["name"]: m for m in internal}
+        for n in kept:
+            if n in names and names[n]["disabled"]:
+                plan.append((n, "enable"))
+        kept = []
+        mode = "normal"
+    cmds = []
+    for name, action in plan:
+        if action == "disable":
+            cmds.append(["hyprctl", "keyword", "monitor", f"{name},disable"])
+        else:
+            cmds.append(["hyprctl", "keyword", "monitor", f"{name},preferred,auto,1"])
+    res = {"ok": True, "mode": mode, "lid": lid, "external_connected": bool(external),
+           "commands": [" ".join(c) for c in cmds], "dry_run": dry}
+    if dry:
+        return res, 0
+    errors = []
+    for c in cmds:
+        rc, so, se = run(c)
+        if rc != 0 or re.search(r"invalid|error|couldn't|could not|unknown", (so + se).lower()):
+            errors.append((se or so).strip()[:200] or f"rc {rc}")
+    if not errors:
+        remember(kept)
+    res["ok"] = not errors
+    if errors:
+        res["errors"] = errors
+    return res, (0 if not errors else 1)
+
+
+# ------------------------------------------------------------------ CLI
+def parse(args, allowed_flags):
+    flags, pos = set(), []
+    for a in args:
+        if a.startswith("-"):
+            if a not in allowed_flags:
+                raise Invalid(f"unknown option: {a[:40]}")
+            flags.add(a)
+        else:
+            pos.append(a)
+    return flags, pos
+
+
+def output(obj, code, as_json, text=None):
+    if as_json:
+        print(json.dumps(obj))
+    elif text is not None:
+        print(text)
+    else:
+        print(json.dumps(obj, indent=2))
+    return code
+
+
+def main(argv):
+    if not argv or argv[0] in ("-h", "--help", "help"):
+        print(__doc__.strip())
+        return 0
+    try:
+        section, rest = argv[0], argv[1:]
+        flags, pos = parse(rest, {"--json", "--dry-run"})
+        as_json, dry = "--json" in flags, "--dry-run" in flags
+        if dry and section not in ("printers", "monitors"):
+            raise Invalid("--dry-run is only valid for printers enable and monitors apply-dock")
+        if section == "status":
+            if pos:
+                raise Invalid("usage: status [--json]")
+            st = {"ok": True, "printers": printers_status(), "fingerprint": fingerprint_status(),
+                  "secureboot": secureboot_status(), "monitors": monitors_status()}
+            text = "\n".join([f"Printers:     {st['printers']['summary']}",
+                              f"Fingerprint:  {st['fingerprint']['summary']}",
+                              f"Secure Boot:  {st['secureboot']['summary']}",
+                              f"Displays:     {st['monitors']['summary']}"])
+            return output(st, 0, as_json, text)
+        if section == "printers":
+            sub = pos[0] if pos else "status"
+            if len(pos) > 1 or sub not in ("status", "enable", "discover"):
+                raise Invalid("usage: printers status|enable|discover [--dry-run] [--json]")
+            if dry and sub != "enable":
+                raise Invalid("--dry-run is only valid for printers enable")
+            if sub == "status":
+                s = printers_status()
+                return output({"ok": True, **s}, 0, as_json, s["summary"])
+            if sub == "enable":
+                o, c = printers_enable(dry)
+                text = "\n".join(o.get("commands", []) + o.get("notes", [])) if dry else None
+                return output(o, c, as_json or not dry, text)
+            return output(printers_discover(), 0, True)
+        if section == "fingerprint":
+            sub = pos[0] if pos else "status"
+            if len(pos) > 1 or sub not in ("status", "enroll", "verify", "list"):
+                raise Invalid("usage: fingerprint status|enroll|verify|list [--json]")
+            if sub == "status":
+                s = fingerprint_status()
+                extra = "\nPAM: " + (", ".join(s["pam_files"]) if s["pam_files"] else "pam_fprintd not enabled (optional; see docs/welcome-and-hardware.md)")
+                return output({"ok": True, **s}, 0, as_json, s["summary"] + extra)
+            o, c = fingerprint_action(sub)
+            return output(o, c, True)
+        if section == "secureboot":
+            sub = pos[0] if pos else "status"
+            if len(pos) > 1 or sub not in ("status", "setup-plan"):
+                raise Invalid("usage: secureboot status|setup-plan [--json]")
+            if sub == "status":
+                s = secureboot_status()
+                return output({"ok": True, **s}, 0, as_json, s["summary"])
+            p = secureboot_plan()
+            text = "Secure Boot setup plan (nothing is changed by this command):\n" + \
+                   "\n".join(f"  {i + 1}. {s}" for i, s in enumerate(p["steps"])) + \
+                   "\n\nWarnings:\n" + "\n".join("  ! " + w for w in p["warnings"])
+            return output(p, 0, as_json, text)
+        if section == "monitors":
+            sub = pos[0] if pos else "status"
+            if len(pos) > 1 or sub not in ("status", "apply-dock"):
+                raise Invalid("usage: monitors status|apply-dock [--dry-run] [--json]")
+            if sub == "status":
+                s = monitors_status()
+                return output({"ok": True, **s}, 0, as_json, s["summary"])
+            o, c = apply_dock(dry)
+            return output(o, c, True)
+        raise Invalid(f"unknown command: {section[:40]}")
+    except Invalid as e:
+        print(json.dumps({"ok": False, "error": str(e)}))
+        return 2
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

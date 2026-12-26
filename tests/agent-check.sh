@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Offline checks for graphite-agent, no model needed: tool allowlist + argument validation
+# Offline checks for nessalk-agent, no model needed: tool allowlist + argument validation
 # outside the model, 3-round tool cap, streaming client against a scripted mock llama-server,
 # service/panel/keybind wiring; Stage 2: session daemon (socket, one task at a time, cancel,
 # crash -> interrupted without replay, limits), config path checks, notes (FTS5), history; Stage 3: proposed
@@ -8,12 +8,12 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 fail=0; ok() { echo "ok   $1"; }; bad() { echo "FAIL $1"; fail=1; }
-A=graphite/agent/graphite-agent
+A=nessalk/agent/nessalk-agent
 t=$(mktemp -d); trap 'kill "${mock:-}" "${dpid:-}" "${d4:-}" "${cmock:-}" "${d6:-}" 2>/dev/null || true; rm -rf "$t"' EXIT
-export GRAPHITE_AGENT_SOCK=$t/run/agent.sock GRAPHITE_AGENT_DATA=$t/data
-python3 -c "import ast,sys; ast.parse(open('$A').read())" && ok "graphite-agent parses" || bad "graphite-agent syntax"
+export NESSALK_AGENT_SOCK=$t/run/agent.sock NESSALK_AGENT_DATA=$t/data
+python3 -c "import ast,sys; ast.parse(open('$A').read())" && ok "nessalk-agent parses" || bad "nessalk-agent syntax"
 # stdlib only
-python3 - "$A" <<'PY' && ok "graphite-agent imports only the standard library" || bad "non-stdlib import"
+python3 - "$A" <<'PY' && ok "nessalk-agent imports only the standard library" || bad "non-stdlib import"
 import ast, sys
 mods = set()
 for n in ast.walk(ast.parse(open(sys.argv[1]).read())):
@@ -23,23 +23,23 @@ sys.exit(0 if mods <= set(sys.stdlib_module_names) else 1)
 PY
 # tool validation (imported as a module)
 cp "$A" "$t/ga.py"
-GRAPHITE_AGENT_SHARE=$PWD/graphite/agent python3 - "$t" <<'PY' || fail=1
+NESSALK_AGENT_SHARE=$PWD/nessalk/agent python3 - "$t" <<'PY' || fail=1
 import sys; sys.path.insert(0, sys.argv[1]); import ga
 def check(name, cond):
     print(("ok   " if cond else "FAIL ") + name)
     if not cond: sys.exit(1)
 check("change tools are exactly change_setting, install_app, remove_app (proposals only)", sorted(ga.ACTIONS) == ["change_setting", "install_app", "remove_app"] and len(ga.SCHEMAS) == 14)
-check("allowlist is exactly the 9 read-only tools + read-only diagnose_system", sorted(ga.TOOLS) == sorted(["graphite_help", "os_release", "system_status", "network_status", "battery_status", "recent_updates", "failed_services", "read_config", "search_notes", "diagnose_system"]))
+check("allowlist is exactly the 9 read-only tools + read-only diagnose_system", sorted(ga.TOOLS) == sorted(["nessalk_help", "os_release", "system_status", "network_status", "battery_status", "recent_updates", "failed_services", "read_config", "search_notes", "diagnose_system"]))
 check("the only model tool that touches safe actions is propose_safe_action (proposal only)", sorted(ga.SAFE_PROPOSALS) == ["propose_safe_action"] and not any(n in ga.ALL_TOOLS for n in ("run_safe", "approve", "run_safe_approve", "pkexec", "shell", "exec")))
 for bad_name in ("delete_files", "run_shell", "rm", "", "os_release ", "__import__"):
     okk, r = ga.run_tool(bad_name, "{}"); check(f"unknown tool {bad_name!r} refused", not okk and "error" in r)
 okk, r = ga.run_tool("system_status", '{"path": "/"}'); check("unexpected argument refused", not okk)
-okk, r = ga.run_tool("graphite_help", '{"topic": "../../etc/shadow"}'); check("enum enforced on graphite_help topic", not okk)
+okk, r = ga.run_tool("nessalk_help", '{"topic": "../../etc/shadow"}'); check("enum enforced on nessalk_help topic", not okk)
 okk, r = ga.run_tool("os_release", "not json"); check("non-JSON arguments refused", not okk)
 okk, r = ga.run_tool("os_release", "[1]"); check("non-object arguments refused", not okk)
 okk, r = ga.run_tool("os_release", ""); check("os_release works with empty arguments", okk and r["kernel"])
 okk, r = ga.run_tool("system_status", "{}"); check("system_status has RAM, disk, uptime", okk and r["ram_total_mb"] and "disk_root" in r and "uptime_hours" in r)
-okk, r = ga.run_tool("graphite_help", '{"topic": "agent"}'); check("graphite_help returns bundled text", okk and "offline" in r["agent"])
+okk, r = ga.run_tool("nessalk_help", '{"topic": "agent"}'); check("nessalk_help returns bundled text", okk and "offline" in r["agent"])
 check("help summary is in the system prompt", "Super+Shift+A" in ga.system_prompt())
 check("system prompt is small (< 2500 chars, ~4K context)", len(ga.system_prompt()) < 2500)
 PY
@@ -76,7 +76,7 @@ class H(BaseHTTPRequestHandler):
         if q == "two" and not tools_seen:
             return sse(self, [{"tool_calls": [{"index": i, "id": f"p{i}", "function": {"name": "change_setting", "arguments": json.dumps({"key": "follow_mouse", "value": v})}} for i, v in enumerate(("2", "3"))]}])
         if q == "multi" and "tools" in req:   # 3 different calls per round, every round
-            n = len(tools_seen); return sse(self, [{"tool_calls": [{"index": i, "id": f"m{n}{i}", "function": {"name": "graphite_help", "arguments": json.dumps({"topic": ["keybinds", "apps", "settings", "updates", "agent", "all"][(n + i) % 6]})}} for i in range(3)]}])
+            n = len(tools_seen); return sse(self, [{"tool_calls": [{"index": i, "id": f"m{n}{i}", "function": {"name": "nessalk_help", "arguments": json.dumps({"topic": ["keybinds", "apps", "settings", "updates", "agent", "all"][(n + i) % 6]})}} for i in range(3)]}])
         if q.startswith("slow"):
             import time
             self.send_response(200); self.send_header("Content-Type", "text/event-stream"); self.end_headers()
@@ -96,7 +96,7 @@ HTTPServer(("127.0.0.1", int(sys.argv[1])), H).serve_forever()
 PY
 port=$((20000 + RANDOM % 20000)); python3 "$t/mock.py" "$port" "$t/req.log" & mock=$!
 for _ in $(seq 50); do curl -sf "127.0.0.1:$port/health" >/dev/null && break; sleep 0.1; done
-ask() { : > "$t/req.log"; GRAPHITE_AGENT_SHARE=$PWD/graphite/agent GRAPHITE_AGENT_LLM=http://127.0.0.1:$port GRAPHITE_AGENT_NO_START=1 python3 "$A" ask --jsonl "$1"; }
+ask() { : > "$t/req.log"; NESSALK_AGENT_SHARE=$PWD/nessalk/agent NESSALK_AGENT_LLM=http://127.0.0.1:$port NESSALK_AGENT_NO_START=1 python3 "$A" ask --jsonl "$1"; }
 out=$(ask delete)
 grep -q '"type": "tool", "name": "delete_files", "ok": false' <<<"$out" && grep -q 'does not exist' <<<"$out" \
   && ok "model-requested delete_files is refused by the client" || bad "delete_files not refused: $out"
@@ -109,43 +109,43 @@ out=$(ask loop); n=$(wc -l < "$t/req.log")
 out=$(ask version)
 grep -q 'kernel' <<<"$out" && grep -q '"name": "os_release", "ok": true' <<<"$out" && ok "streamed tool round trip (os_release)" || bad "round trip: $out"
 grep -q '"tools"' <(head -1 "$t/req.log") && grep -q '"stream": true' <(head -1 "$t/req.log") && ok "requests stream and offer the tool schemas" || bad "request shape"
-out=$(GRAPHITE_AGENT_LLM=http://127.0.0.1:1 GRAPHITE_AGENT_NO_START=1 GRAPHITE_AGENT_SYSTEM_MODELS=$t/none HOME=$t python3 "$A" ask --jsonl hi || true)
+out=$(NESSALK_AGENT_LLM=http://127.0.0.1:1 NESSALK_AGENT_NO_START=1 NESSALK_AGENT_SYSTEM_MODELS=$t/none HOME=$t python3 "$A" ask --jsonl hi || true)
 grep -q 'setup-model' <<<"$out" && ok "no model: tells the user to run setup-model" || bad "no-model message: $out"
 # wiring
-S=graphite/agent/graphite-llm.service MP=graphite/pkgs/graphite-agent-model/PKGBUILD
-grep -q '^ExecStart=/usr/bin/graphite-agent serve \$GRAPHITE_LLM_ARGS$' "$S" && ok "graphite-llm runs graphite-agent serve" || bad "ExecStart"
-! grep -q '^\[Install\]' "$S" && ok "graphite-llm cannot be enabled at login (no [Install])" || bad "service has [Install]"
+S=nessalk/agent/nessalk-llm.service MP=nessalk/pkgs/nessalk-agent-model/PKGBUILD
+grep -q '^ExecStart=/usr/bin/nessalk-agent serve \$NESSALK_LLM_ARGS$' "$S" && ok "nessalk-llm runs nessalk-agent serve" || bad "ExecStart"
+! grep -q '^\[Install\]' "$S" && ok "nessalk-llm cannot be enabled at login (no [Install])" || bad "service has [Install]"
 # serve: exec llama-server with the fixed flags, system model before the user copy
-mkdir -p "$t/fake/bin" "$t/sys" "$t/home/.local/share/graphite-agent/models"
+mkdir -p "$t/fake/bin" "$t/sys" "$t/home/.local/share/nessalk-agent/models"
 printf '#!/bin/sh\necho "$@"\n' > "$t/fake/bin/llama-server"; chmod +x "$t/fake/bin/llama-server"
 m=$(sed -n 's/^MODEL_FILE = "\(.*\)"$/\1/p' "$A")
-srv() { HOME=$t/home GRAPHITE_AGENT_LLM_KEY=$t/llmkey/key PATH=$t/fake/bin:$PATH GRAPHITE_AGENT_SYSTEM_MODELS=$t/sys python3 "$A" serve "$@" 2>&1; }
+srv() { HOME=$t/home NESSALK_AGENT_LLM_KEY=$t/llmkey/key PATH=$t/fake/bin:$PATH NESSALK_AGENT_SYSTEM_MODELS=$t/sys python3 "$A" serve "$@" 2>&1; }
 [[ $(srv) == *"no model installed"* ]] && ok "serve refuses without a model" || bad "serve without model"
-: > "$t/home/.local/share/graphite-agent/models/$m"; [[ $(srv) == "-m $t/home/.local/share/graphite-agent/models/$m "* ]] && ok "serve falls back to ~/.local/share model" || bad "user fallback"
+: > "$t/home/.local/share/nessalk-agent/models/$m"; [[ $(srv) == "-m $t/home/.local/share/nessalk-agent/models/$m "* ]] && ok "serve falls back to ~/.local/share model" || bad "user fallback"
 : > "$t/sys/$m"; a=$(srv -t 4)
-[[ $a == "-m $t/sys/$m "* ]] && ok "serve prefers the graphite-agent-model system path" || bad "system path first: $a"
+[[ $a == "-m $t/sys/$m "* ]] && ok "serve prefers the nessalk-agent-model system path" || bad "system path first: $a"
 [[ $a == *"--host 127.0.0.1 --port 8081 "* && $a != *0.0.0.0* ]] && ok "llama-server binds 127.0.0.1 only" || bad "host: $a"
 [[ $a == *"-c 4096 -np 1 --jinja --reasoning-budget 0 --no-webui --no-repack"* && $a == *" -t 4 --api-key-file $t/llmkey/key" ]] && ok "flags: 4K ctx, --jinja --reasoning-budget 0, --no-repack, extra args last" || bad "flags: $a"
 [[ $(grep -c "models/$m\$" "$S") == 2 ]] && ok "service conditions name the same model file (system | user)" || bad "service model path drift"
 [[ $(sed -n 's/^_gguf=//p' "$MP") == "$m" ]] && grep -q "$(sed -n 's/^MODEL_SHA256 = "\(.*\)"$/\1/p' "$A")" "$MP" \
-  && grep -qF "$(sed -n 's/^             "\(7d[0-9a-f]*\)\/" + MODEL_FILE)$/\1/p' "$A")" "$MP" && ok "graphite-agent-model pins the same file, commit and sha256" || bad "model pin drift"
-grep -q 'graphite-agent-model' graphite/install/packages.sh && grep -q 'graphite-agent' build.sh && ok "agent + model in the default install set, agent on the ISO" || bad "default package lists"
-grep -qF 'PANEL = "^qs -c graphite-agent( |$)"' "$A" && ok "panel matched only by its own qs config" || bad "panel pattern"
-! grep -rnE 'pkill -x qs|pgrep -x qs|"-x", "qs"' graphite/agent && ok "no bare qs pgrep/pkill" || bad "bare qs match"
+  && grep -qF "$(sed -n 's/^             "\(7d[0-9a-f]*\)\/" + MODEL_FILE)$/\1/p' "$A")" "$MP" && ok "nessalk-agent-model pins the same file, commit and sha256" || bad "model pin drift"
+grep -q 'nessalk-agent-model' nessalk/install/packages.sh && grep -q 'nessalk-agent' build.sh && ok "agent + model in the default install set, agent on the ISO" || bad "default package lists"
+grep -qF 'PANEL = "^qs -c nessalk-agent( |$)"' "$A" && ok "panel matched only by its own qs config" || bad "panel pattern"
+! grep -rnE 'pkill -x qs|pgrep -x qs|"-x", "qs"' nessalk/agent && ok "no bare qs pgrep/pkill" || bad "bare qs match"
 # cancel kills a running ask but not a shell whose command line merely mentions one
 sleep 30 & decoy=$!
 bash -c 'exec -a "python3 $0 ask hold" sleep 30' "$PWD/$A" & victim=$!
-bash -c ': graphite-agent ask decoy; sleep 30' & bystander=$!
-sleep 0.3; GRAPHITE_AGENT_SHARE=$PWD/graphite/agent python3 "$A" cancel; sleep 0.3
+bash -c ': nessalk-agent ask decoy; sleep 30' & bystander=$!
+sleep 0.3; NESSALK_AGENT_SHARE=$PWD/nessalk/agent python3 "$A" cancel; sleep 0.3
 ! kill -0 "$victim" 2>/dev/null && kill -0 "$bystander" 2>/dev/null && ok "cancel kills the ask process only, not a shell mentioning it" || bad "cancel pattern"
 kill "$decoy" "$bystander" "$victim" 2>/dev/null || true
-grep -q 'graphite-agent: managed copy' graphite/agent/quickshell/shell.qml && ok "shell.qml carries the managed-copy marker" || bad "marker"
-for f in graphite/templates/hypr-lua/hyprland.lua graphite/config/hypr/hyprland.conf; do
-  [[ $(grep -c 'graphite-agent toggle' "$f") -ge 1 ]] && [[ $(grep -cE '"SUPER \+ SHIFT \+ A"|\$mod SHIFT, A,' "$f") == 1 ]] && ok "Super+Shift+A -> graphite-agent toggle in ${f##*/}" || bad "bind in $f"
+grep -q 'nessalk-agent: managed copy' nessalk/agent/quickshell/shell.qml && ok "shell.qml carries the managed-copy marker" || bad "marker"
+for f in nessalk/templates/hypr-lua/hyprland.lua nessalk/config/hypr/hyprland.conf; do
+  [[ $(grep -c 'nessalk-agent toggle' "$f") -ge 1 ]] && [[ $(grep -cE '"SUPER \+ SHIFT \+ A"|\$mod SHIFT, A,' "$f") == 1 ]] && ok "Super+Shift+A -> nessalk-agent toggle in ${f##*/}" || bad "bind in $f"
 done
 
 # ---------------------------------------------------------------- Stage 2
-GRAPHITE_AGENT_SHARE=$PWD/graphite/agent HOME=$t/home python3 - "$t" <<'PY' || fail=1
+NESSALK_AGENT_SHARE=$PWD/nessalk/agent HOME=$t/home python3 - "$t" <<'PY' || fail=1
 import os, sys; sys.path.insert(0, sys.argv[1]); home = os.environ["HOME"]
 os.makedirs(home + "/.config/hypr", exist_ok=True); os.makedirs(home + "/.ssh", exist_ok=True)
 open(home + "/.ssh/id_ed25519", "w").write("PRIVATE")
@@ -170,12 +170,12 @@ for n in ("network_status", "battery_status", "recent_updates", "failed_services
 okk, r = ga.run_tool("network_status", '{"iface": "eth0; rm -rf /"}'); check("no-argument tools refuse arguments", not okk)
 check("tool schemas in the request stay small (< 3500 chars)", len(__import__("json").dumps(ga.SCHEMAS)) < 3500)
 PY
-D=(GRAPHITE_AGENT_SHARE="$PWD/graphite/agent" GRAPHITE_AGENT_LLM="http://127.0.0.1:$port" GRAPHITE_AGENT_NO_START=1 HOME="$t/home")
-start_d() { env "${D[@]}" python3 "$A" daemon & dpid=$!; for _ in $(seq 50); do [[ -S $GRAPHITE_AGENT_SOCK ]] && break; sleep 0.1; done; }
+D=(NESSALK_AGENT_SHARE="$PWD/nessalk/agent" NESSALK_AGENT_LLM="http://127.0.0.1:$port" NESSALK_AGENT_NO_START=1 HOME="$t/home")
+start_d() { env "${D[@]}" python3 "$A" daemon & dpid=$!; for _ in $(seq 50); do [[ -S $NESSALK_AGENT_SOCK ]] && break; sleep 0.1; done; }
 dask() { env "${D[@]}" python3 "$A" ask --jsonl "$1"; }
 cli() { env "${D[@]}" python3 "$A" "$@"; }
 start_d
-[[ $(stat -c %a "$GRAPHITE_AGENT_SOCK") == 600 && $(stat -c %a "${GRAPHITE_AGENT_SOCK%/*}") == 700 ]] && ok "daemon socket 0600 in a 0700 dir" || bad "socket modes"
+[[ $(stat -c %a "$NESSALK_AGENT_SOCK") == 600 && $(stat -c %a "${NESSALK_AGENT_SOCK%/*}") == 700 ]] && ok "daemon socket 0600 in a 0700 dir" || bad "socket modes"
 out=$(dask version || true); grep -q '"name": "os_release", "ok": true' <<<"$out" && grep -q '"type": "done"' <<<"$out" && ok "ask goes through the daemon" || bad "daemon ask: $out"
 [[ $(cli status --json | python3 -c 'import json,sys; print(json.load(sys.stdin)["daemon"])') == running ]] && ok "status sees the daemon" || bad "status daemon"
 # one answer at a time; cancel stops the stream and the model connection
@@ -193,16 +193,16 @@ start_d; sleep 0.5
 st=$(cli history --json | python3 -c 'import json,sys; t=[x for x in json.load(sys.stdin) if x["question"]=="slow3"][0]; print(t["state"])')
 [[ $st == interrupted && $(grep -c '"messages"' "$t/req.log") == "$n" ]] && ok "crash: task marked interrupted, not replayed" || bad "crash recovery: $st"
 # limits
-out=$(dask multi || true); c=$(grep -c '"type": "tool"' <<<"$out"); okc=$(grep -c '"type": "tool", "name": "graphite_help", "ok": true' <<<"$out")
+out=$(dask multi || true); c=$(grep -c '"type": "tool"' <<<"$out"); okc=$(grep -c '"type": "tool", "name": "nessalk_help", "ok": true' <<<"$out")
 [[ $okc == 6 && $c == 9 ]] && ok "tool-call budget: 6 calls run, the rest refused ($c requested)" || bad "call budget ($okc ok of $c)"
 env "${D[@]}" python3 - "$A" <<'PY' && ok "deadline: a slow answer stops at the time limit" || bad "deadline"
 import os, subprocess, sys, json
-e = dict(os.environ, GRAPHITE_AGENT_DEADLINE="1", GRAPHITE_AGENT_SOCK=os.environ["GRAPHITE_AGENT_SOCK"] + ".none")  # in-process
+e = dict(os.environ, NESSALK_AGENT_DEADLINE="1", NESSALK_AGENT_SOCK=os.environ["NESSALK_AGENT_SOCK"] + ".none")  # in-process
 o = subprocess.run([sys.executable, sys.argv[1], "ask", "--jsonl", "slow4"], env=e, capture_output=True, text=True, timeout=20).stdout
 sys.exit(0 if "time limit" in o else 1)
 PY
 big=$(python3 -c 'print("x" * 70000)')
-r=$(python3 -c 'import socket,sys; s=socket.socket(socket.AF_UNIX); s.connect(sys.argv[1]); s.sendall(sys.argv[2].encode()+b"\n"); print(s.recv(200).decode())' "$GRAPHITE_AGENT_SOCK" "{\"op\": \"ask\", \"q\": \"$big\"}")
+r=$(python3 -c 'import socket,sys; s=socket.socket(socket.AF_UNIX); s.connect(sys.argv[1]); s.sendall(sys.argv[2].encode()+b"\n"); print(s.recv(200).decode())' "$NESSALK_AGENT_SOCK" "{\"op\": \"ask\", \"q\": \"$big\"}")
 grep -q 'too large' <<<"$r" && ok "oversized request refused" || bad "oversized: $r"
 # notes: explicit only, persisted, cited, forgettable for good
 out=$(dask "remember that my printer is a Brother HL-L2350" || true); grep -q 'Saved to your notes as n1' <<<"$out" && ok "\"remember ...\" saves a note (no model)" || bad "remember: $out"
@@ -228,10 +228,10 @@ s = ga.Store(); t = s.new_task("x")
 sys.exit(0 if s.transition(t, "done") and not s.transition(t, "running") and not s.transition(t, "cancelled") else 1)
 PY
 kill "$dpid" 2>/dev/null; wait "$dpid" 2>/dev/null || true
-U=graphite/agent/graphite-agent.socket
-grep -q '^SocketMode=0600$' "$U" && grep -q '^DirectoryMode=0700$' "$U" && grep -q '^ListenStream=%t/graphite-agent/agent.sock$' "$U" && ok "graphite-agent.socket: 0600 socket in XDG_RUNTIME_DIR" || bad "socket unit"
-grep -q 'sockets.target.wants/graphite-agent.socket' graphite/pkgs/graphite-agent/PKGBUILD && ok "socket enabled for all users by the package" || bad "socket enable"
-grep -q '^ExecStart=/usr/bin/graphite-agent daemon$' graphite/agent/graphite-agent.service && ! grep -q '^\[Install\]' graphite/agent/graphite-agent.service && ok "graphite-agent.service is socket-activated only" || bad "daemon unit"
+U=nessalk/agent/nessalk-agent.socket
+grep -q '^SocketMode=0600$' "$U" && grep -q '^DirectoryMode=0700$' "$U" && grep -q '^ListenStream=%t/nessalk-agent/agent.sock$' "$U" && ok "nessalk-agent.socket: 0600 socket in XDG_RUNTIME_DIR" || bad "socket unit"
+grep -q 'sockets.target.wants/nessalk-agent.socket' nessalk/pkgs/nessalk-agent/PKGBUILD && ok "socket enabled for all users by the package" || bad "socket enable"
+grep -q '^ExecStart=/usr/bin/nessalk-agent daemon$' nessalk/agent/nessalk-agent.service && ! grep -q '^\[Install\]' nessalk/agent/nessalk-agent.service && ok "nessalk-agent.service is socket-activated only" || bad "daemon unit"
 
 # ---------------------------------------------------------------- Stage 3: proposed changes
 H3=$t/s3home; mkdir -p "$H3" "$t/fakebin"
@@ -244,30 +244,30 @@ case $1 in install) echo "{\"ok\": true, \"snapshot\": 41, \"added\": [\"$3\", \
   uninstall) echo '{"ok": true, "snapshot": 42, "removed": []}';; *) echo '{"ok": true, "snapshot": 43, "removed": ["x"], "explicit": ["x"]}';; esac
 SH
 chmod +x "$t/fakebin/helper"
-D3=(GRAPHITE_AGENT_SHARE="$PWD/graphite/agent" GRAPHITE_AGENT_LLM="http://127.0.0.1:$port" GRAPHITE_AGENT_NO_START=1 HOME="$H3"
-    GRAPHITE_AGENT_SOCK="$t/run3/agent.sock" GRAPHITE_AGENT_DATA="$H3/data" PATH="$PWD/graphite/bin:$PATH" GRAPHITE_PATH="$PWD/graphite"
-    GRAPHITE_AGENT_HELPER="$t/fakebin/helper" GRAPHITE_AGENT_PKEXEC="" HELPER_LOG="$t/helper.log" HYPRLAND_INSTANCE_SIGNATURE="")
+D3=(NESSALK_AGENT_SHARE="$PWD/nessalk/agent" NESSALK_AGENT_LLM="http://127.0.0.1:$port" NESSALK_AGENT_NO_START=1 HOME="$H3"
+    NESSALK_AGENT_SOCK="$t/run3/agent.sock" NESSALK_AGENT_DATA="$H3/data" PATH="$PWD/nessalk/bin:$PATH" NESSALK_PATH="$PWD/nessalk"
+    NESSALK_AGENT_HELPER="$t/fakebin/helper" NESSALK_AGENT_PKEXEC="" HELPER_LOG="$t/helper.log" HYPRLAND_INSTANCE_SIGNATURE="")
 c3() { env "${D3[@]}" python3 "$A" "$@"; }
 aid() { python3 -c 'import json,sys; [print(json.loads(l)["id"]) for l in sys.stdin if "\"action\"" in l]' | tail -1; }
 st() { c3 actions --json | python3 -c 'import json,sys; print({a["id"]: a["state"] for a in json.load(sys.stdin)}[int(sys.argv[1])])' "$1"; }
-c3 history >/dev/null; env "${D3[@]}" graphite-settings init   # the store; settings.conf as on a real install
+c3 history >/dev/null; env "${D3[@]}" nessalk-settings init   # the store; settings.conf as on a real install
 out=$(c3 ask --jsonl 'propose change_setting {"key": "follow_mouse", "value": "2"}' || true); a1=$(aid <<<"$out")
 [[ -n $a1 && $(st "$a1") == awaiting_approval ]] && grep -q '"summary": "Change the focus follows mouse from 1 to 2"' <<<"$out" \
   && [[ ! -f $H3/data/undo/$a1/0-settings.conf ]] && ok "a proposal changes nothing and waits for approval" || bad "proposal: $out"
 grep -q 'nothing has changed yet' "$t/req.log" && ok "the model is told nothing changed yet" || bad "tool result to model"
-c3 approve "$a1" >/dev/null; [[ $(c3 history >/dev/null; env "${D3[@]}" graphite-settings get follow_mouse) == 2 && $(st "$a1") == "done" && -f $H3/data/undo/$a1/0-settings.conf ]] \
+c3 approve "$a1" >/dev/null; [[ $(c3 history >/dev/null; env "${D3[@]}" nessalk-settings get follow_mouse) == 2 && $(st "$a1") == "done" && -f $H3/data/undo/$a1/0-settings.conf ]] \
   && ok "approve: journal snapshot first, then the change, verified" || bad "approve setting ($(st "$a1"))"
 ! c3 approve "$a1" >/dev/null 2>&1 && ok "a done action can't be approved again" || bad "double approve"
-c3 undo "$a1" >/dev/null; [[ $(env "${D3[@]}" graphite-settings get follow_mouse) == 1 && $(st "$a1") == undone ]] && ok "undo restores the previous value" || bad "undo ($(st "$a1"))"
+c3 undo "$a1" >/dev/null; [[ $(env "${D3[@]}" nessalk-settings get follow_mouse) == 1 && $(st "$a1") == undone ]] && ok "undo restores the previous value" || bad "undo ($(st "$a1"))"
 out=$(c3 ask --jsonl 'propose change_setting {"key": "follow_mouse", "value": "3"}' || true); a2=$(aid <<<"$out"); c3 approve "$a2" >/dev/null
-echo "# my own edit" >> "$H3/.config/graphite/settings.conf"
-out=$(c3 undo "$a2" 2>&1 || true); grep -q 'undo refused' <<<"$out" && [[ $(st "$a2") == "done" ]] && grep -q 'my own edit' "$H3/.config/graphite/settings.conf" \
+echo "# my own edit" >> "$H3/.config/nessalk/settings.conf"
+out=$(c3 undo "$a2" 2>&1 || true); grep -q 'undo refused' <<<"$out" && [[ $(st "$a2") == "done" ]] && grep -q 'my own edit' "$H3/.config/nessalk/settings.conf" \
   && ok "undo refuses when the files changed since (your edit kept)" || bad "undo conflict: $out"
 out=$(c3 ask --jsonl 'propose change_setting {"key": "theme", "value": "nord"}' || true); a3=$(aid <<<"$out")
-grep -q 'from graphite-teal to graphite-nord' <<<"$out" && c3 approve "$a3" >/dev/null && [[ $(env "${D3[@]}" graphite-theme current) == graphite-nord ]] \
-  && c3 undo "$a3" >/dev/null && [[ $(env "${D3[@]}" graphite-theme current) == graphite-teal ]] && ok "theme change: approve, then undo back to the old theme" || bad "theme: $out"
+grep -q 'from nessalk-teal to nessalk-nord' <<<"$out" && c3 approve "$a3" >/dev/null && [[ $(env "${D3[@]}" nessalk-theme current) == nessalk-nord ]] \
+  && c3 undo "$a3" >/dev/null && [[ $(env "${D3[@]}" nessalk-theme current) == nessalk-teal ]] && ok "theme change: approve, then undo back to the old theme" || bad "theme: $out"
 out=$(c3 ask --jsonl 'propose change_setting {"key": "theme", "value": "nord"}' || true); a4=$(aid <<<"$out"); c3 deny "$a4" >/dev/null
-[[ $(st "$a4") == denied && $(env "${D3[@]}" graphite-theme current) == graphite-teal ]] && ! c3 approve "$a4" >/dev/null 2>&1 && ok "deny: nothing changes, can't be approved later" || bad "deny"
+[[ $(st "$a4") == denied && $(env "${D3[@]}" nessalk-theme current) == nessalk-teal ]] && ! c3 approve "$a4" >/dev/null 2>&1 && ok "deny: nothing changes, can't be approved later" || bad "deny"
 out=$(c3 ask --jsonl 'propose change_setting {"key": "theme", "value": "nord"}' || true); a5=$(aid <<<"$out")
 env "${D3[@]}" python3 - "$t" "$a5" <<'PY'
 import sys; sys.path.insert(0, sys.argv[1]); import ga
@@ -278,7 +278,7 @@ for bad_args in '{"key": "scale", "value": "7"}' '{"key": "shell", "value": "rm 
   out=$(c3 ask --jsonl "propose change_setting $bad_args" || true)
   grep -q '"name": "change_setting", "ok": false' <<<"$out" && ! grep -q '"type": "action"' <<<"$out" && ok "invalid change refused before proposal: $bad_args" || bad "not refused: $bad_args"
 done
-for pkg in linux glibc graphite-config "vlc; rm -rf /" "-Rns" sudo; do
+for pkg in linux glibc nessalk-config "vlc; rm -rf /" "-Rns" sudo; do
   out=$(c3 ask --jsonl "propose install_app {\"package\": \"$pkg\"}" || true)
   ! grep -q '"type": "action"' <<<"$out" && ok "install of '$pkg' refused" || bad "install $pkg proposed"
 done
@@ -305,13 +305,13 @@ s = ga.Store(); aid = s.add_action(0, "install_app", {"kind": "system", "args": 
 assert s.act_transition(aid, ("awaiting_approval",), "running", pid=999999)
 s.recover(); a = s.action(aid); sys.exit(0 if a["state"] == "interrupted" and "Not retried" in a["error"] else 1)
 PY
-[[ "$(grep -A7 '^PROTECTED = ' "$A" | sed -n '1,/)\$/p' | tr -d ' ')" == "$(grep -A7 '^PROTECTED = ' graphite/agent/graphite-agent-helper | sed -n '1,/)\$/p' | tr -d ' ')" ]] \
+[[ "$(grep -A7 '^PROTECTED = ' "$A" | sed -n '1,/)\$/p' | tr -d ' ')" == "$(grep -A7 '^PROTECTED = ' nessalk/agent/nessalk-agent-helper | sed -n '1,/)\$/p' | tr -d ' ')" ]] \
   && ok "helper keeps its own, identical protected-package list" || bad "protected list drift"
-P=graphite/agent/org.graphiteos.agent.policy
-grep -q '<allow_active>auth_admin</allow_active>' "$P" && grep -q 'exec.path">/usr/lib/graphite-agent/graphite-agent-helper<' "$P" \
-  && grep -q 'usr/lib/graphite-agent/graphite-agent-helper' graphite/pkgs/graphite-agent/PKGBUILD && ok "polkit: password every time (auth_admin), exec.path = packaged helper" || bad "polkit policy"
-head -1 graphite/agent/graphite-agent-helper | grep -qx '#!/usr/bin/python3 -I' && ok "helper runs isolated (python3 -I)" || bad "helper shebang"
-if [[ $EUID == 0 ]]; then out=$(runuser -u nobody -- python3 "$PWD/graphite/agent/graphite-agent-helper" install 1 vlc || true); else out=$(python3 graphite/agent/graphite-agent-helper install 1 vlc || true); fi; grep -q 'must run as root' <<<"$out" && ok "helper refuses to run without root" || bad "helper non-root"
+P=nessalk/agent/org.nessalkos.agent.policy
+grep -q '<allow_active>auth_admin</allow_active>' "$P" && grep -q 'exec.path">/usr/lib/nessalk-agent/nessalk-agent-helper<' "$P" \
+  && grep -q 'usr/lib/nessalk-agent/nessalk-agent-helper' nessalk/pkgs/nessalk-agent/PKGBUILD && ok "polkit: password every time (auth_admin), exec.path = packaged helper" || bad "polkit policy"
+head -1 nessalk/agent/nessalk-agent-helper | grep -qx '#!/usr/bin/python3 -I' && ok "helper runs isolated (python3 -I)" || bad "helper shebang"
+if [[ $EUID == 0 ]]; then out=$(runuser -u nobody -- python3 "$PWD/nessalk/agent/nessalk-agent-helper" install 1 vlc || true); else out=$(python3 nessalk/agent/nessalk-agent-helper install 1 vlc || true); fi; grep -q 'must run as root' <<<"$out" && ok "helper refuses to run without root" || bad "helper non-root"
 if [[ $EUID == 0 ]] && command -v pacman >/dev/null; then   # root (box container): the real helper with a fake snapper
   cat > "$t/fakebin/snapper" <<'SH'
 #!/bin/sh
@@ -319,8 +319,8 @@ if [[ $EUID == 0 ]] && command -v pacman >/dev/null; then   # root (box containe
 case "$*" in *create*) echo 7 ;; *list*) printf '0\n7\n' ;; esac
 SH
   chmod +x "$t/fakebin/snapper"
-  HX=(GRAPHITE_HELPER_TEST=1 GRAPHITE_HELPER_SNAPPER="$t/fakebin/snapper")
-  hp() { env "${HX[@]}" python3 graphite/agent/graphite-agent-helper "$@"; }
+  HX=(NESSALK_HELPER_TEST=1 NESSALK_HELPER_SNAPPER="$t/fakebin/snapper")
+  hp() { env "${HX[@]}" python3 nessalk/agent/nessalk-agent-helper "$@"; }
   out=$(hp install 9 linux || true); grep -q 'protected' <<<"$out" && ok "helper: protected package refused" || bad "helper protected: $out"
   out=$(hp install 9 '--root=/tmp' || true); grep -q 'not a package name' <<<"$out" && ok "helper: option injection refused" || bad "helper injection: $out"
   out=$(SNAP_FAIL=1 hp install 9 sl || true); grep -q 'snapshot failed' <<<"$out" && ! pacman -Q sl >/dev/null 2>&1 && ok "helper: snapshot failure -> nothing installed" || bad "helper snap fail: $out"
@@ -365,13 +365,13 @@ exec sleep "${PLAY_SLEEP:-0}"
 SH
 chmod +x "$V"/*
 export VLOG=$t/voice.log
-D4=(GRAPHITE_AGENT_SHARE="$PWD/graphite/agent" GRAPHITE_AGENT_LLM="http://127.0.0.1:$port" GRAPHITE_AGENT_NO_START=1 HOME="$t/home"
-    GRAPHITE_AGENT_SOCK="$t/run4/agent.sock" GRAPHITE_AGENT_SYSTEM_MODELS="$t/vmodels" PATH="$V:$PATH")
+D4=(NESSALK_AGENT_SHARE="$PWD/nessalk/agent" NESSALK_AGENT_LLM="http://127.0.0.1:$port" NESSALK_AGENT_NO_START=1 HOME="$t/home"
+    NESSALK_AGENT_SOCK="$t/run4/agent.sock" NESSALK_AGENT_SYSTEM_MODELS="$t/vmodels" PATH="$V:$PATH")
 c4() { env "${D4[@]}" python3 "$A" "$@"; }
 js() { python3 -c 'import json,sys; d=json.load(sys.stdin); print(" ".join(str(d[k]) for k in sys.argv[1:]))' "$@"; }
 sk() { python3 -c 'import socket,sys; s=socket.socket(socket.AF_UNIX); s.connect(sys.argv[1]); s.sendall(sys.argv[2].encode()+b"\n"); print(s.makefile().read())' "$t/run4/agent.sock" "$1"; }
-[[ $(env "${D4[@]}" GRAPHITE_AGENT_SYSTEM_MODELS="$t/none" python3 "$A" status --json | js stt) == False ]] && ok "voice: no voice model -> speech input reported off" || bad "stt without model"
-out=$(env "${D4[@]}" GRAPHITE_AGENT_SYSTEM_MODELS="$t/none" python3 "$A" listen --jsonl || true); grep -q "graphite-agent-voice-model" <<<"$out" && ok "voice: listen without the model says which package to install" || bad "listen no model: $out"
+[[ $(env "${D4[@]}" NESSALK_AGENT_SYSTEM_MODELS="$t/none" python3 "$A" status --json | js stt) == False ]] && ok "voice: no voice model -> speech input reported off" || bad "stt without model"
+out=$(env "${D4[@]}" NESSALK_AGENT_SYSTEM_MODELS="$t/none" python3 "$A" listen --jsonl || true); grep -q "nessalk-agent-voice-model" <<<"$out" && ok "voice: listen without the model says which package to install" || bad "listen no model: $out"
 [[ $(c4 status --json | js stt mic tts) == "True True True" ]] && ok "voice: status reports speech input, microphone and speech output" || bad "voice status"
 env "${D4[@]}" python3 "$A" daemon & d4=$!; for _ in $(seq 50); do [[ -S $t/run4/agent.sock ]] && break; sleep 0.1; done
 c4 listen --jsonl > "$t/l1" & l1=$!; sleep 1
@@ -413,9 +413,9 @@ grep -qx 'said: Done. Your theme is now nord . See the docs.' "$VLOG" && grep -q
 (( SECONDS - s0 <= 2 )) && ! pgrep -u "$(id -u)" -f "^sleep 37" >/dev/null && ok "voice: say --stop stops reading at once" || bad "say stop"
 kill "$d4" 2>/dev/null; wait "$d4" 2>/dev/null || true
 if command -v bsdtar >/dev/null && command -v zstd >/dev/null; then
-  mkdir -p "$t/pk/usr/share/graphite-agent/models" "$t/pkgdir"; echo voicemodel > "$t/pk/usr/share/graphite-agent/models/ggml-base.en-q5_1.bin"
-  (cd "$t/pk" && bsdtar --zstd -cf "$t/pkgdir/graphite-agent-voice-model-2024.10.29-1-any.pkg.tar.zst" usr)
-  env "${D4[@]}" HOME="$t/vhome" GRAPHITE_AGENT_SYSTEM_MODELS="$t/none" python3 - "$t" <<'PY' && ok "voice: setup-model --voice extracts the voice model from a local package (sha256 checked)" || bad "setup voice"
+  mkdir -p "$t/pk/usr/share/nessalk-agent/models" "$t/pkgdir"; echo voicemodel > "$t/pk/usr/share/nessalk-agent/models/ggml-base.en-q5_1.bin"
+  (cd "$t/pk" && bsdtar --zstd -cf "$t/pkgdir/nessalk-agent-voice-model-2024.10.29-1-any.pkg.tar.zst" usr)
+  env "${D4[@]}" HOME="$t/vhome" NESSALK_AGENT_SYSTEM_MODELS="$t/none" python3 - "$t" <<'PY' && ok "voice: setup-model --voice extracts the voice model from a local package (sha256 checked)" || bad "setup voice"
 import hashlib, os, sys; sys.path.insert(0, sys.argv[1]); import ga
 ga.MODEL_PKG_DIRS = [sys.argv[1] + "/pkgdir"]; ga.VOICE_SHA256 = hashlib.sha256(b"voicemodel\n").hexdigest()
 rc = ga.setup_model(("voice",)); sys.exit(0 if rc == 0 and ga.voice_model() == ga.USER_VOICE and os.path.exists(ga.USER_VOICE) else 1)
@@ -423,30 +423,30 @@ PY
 else
   echo "skip setup-model --voice (no bsdtar/zstd)"
 fi
-VP=graphite/pkgs/graphite-agent-voice-model/PKGBUILD
+VP=nessalk/pkgs/nessalk-agent-voice-model/PKGBUILD
 grep -qF "$(sed -n 's/^VOICE_SHA256 = "\([0-9a-f]*\)"$/\1/p' "$A")" "$VP" && grep -qF "5359861c739e955e79d9a303bcbc70fb988958b1" "$VP" && grep -q '5359861c739e955e79d9a303bcbc70fb988958b1' "$A" \
-  && grep -q 'usr/share/graphite-agent/models/\$_bin' "$VP" && ok "graphite-agent-voice-model pins the same file, commit and sha256, in the NoExtract models dir" || bad "voice pin drift"
-IS=graphite/bin/graphite-iso-install
-grep -q "! -name 'graphite-agent-voice-model-\*'" "$IS" && grep -q 'graphite-agent-voice-model-\*.pkg.tar.zst; do' "$IS" && grep -q 'graphite-agent-voice-model' graphite/install/packages.sh \
-  && grep -q 'graphite-agent-voice-model)' tools/build-repo.sh && grep -q 'graphite-agent-voice-model)' graphite/pkgs/graphite-meta/PKGBUILD && ok "voice model: in the default install set, installed once from the ISO" || bad "voice model wiring"
-grep -A1 '^depends=' graphite/pkgs/graphite-agent/PKGBUILD | grep -q 'pipewire-audio whisper-cpp rhvoice rhvoice-voice-slt' && ok "graphite-agent depends on whisper-cpp + rhvoice (Arch packages)" || bad "voice depends"
-for f in graphite/templates/hypr-lua/hyprland.lua graphite/config/hypr/hyprland.conf; do
-  [[ $(grep -cE '"SUPER \+ ALT \+ A"|\$mod ALT, A,' "$f") == 1 ]] && grep -q 'graphite-agent voice' "$f" && ok "Super+Alt+A -> graphite-agent voice in ${f##*/} (no other binding)" || bad "voice bind in $f"
+  && grep -q 'usr/share/nessalk-agent/models/\$_bin' "$VP" && ok "nessalk-agent-voice-model pins the same file, commit and sha256, in the NoExtract models dir" || bad "voice pin drift"
+IS=nessalk/bin/nessalk-iso-install
+grep -q "! -name 'nessalk-agent-voice-model-\*'" "$IS" && grep -q 'nessalk-agent-voice-model-\*.pkg.tar.zst; do' "$IS" && grep -q 'nessalk-agent-voice-model' nessalk/install/packages.sh \
+  && grep -q 'nessalk-agent-voice-model)' tools/build-repo.sh && grep -q 'nessalk-agent-voice-model)' nessalk/pkgs/nessalk-meta/PKGBUILD && ok "voice model: in the default install set, installed once from the ISO" || bad "voice model wiring"
+grep -A1 '^depends=' nessalk/pkgs/nessalk-agent/PKGBUILD | grep -q 'pipewire-audio whisper-cpp rhvoice rhvoice-voice-slt' && ok "nessalk-agent depends on whisper-cpp + rhvoice (Arch packages)" || bad "voice depends"
+for f in nessalk/templates/hypr-lua/hyprland.lua nessalk/config/hypr/hyprland.conf; do
+  [[ $(grep -cE '"SUPER \+ ALT \+ A"|\$mod ALT, A,' "$f") == 1 ]] && grep -q 'nessalk-agent voice' "$f" && ok "Super+Alt+A -> nessalk-agent voice in ${f##*/} (no other binding)" || bad "voice bind in $f"
 done
-grep -q 'function voice(): void' graphite/agent/quickshell/shell.qml && grep -q 'Mic on' graphite/agent/quickshell/shell.qml && ok "panel: listen IPC + visible mic indicator" || bad "panel voice"
+grep -q 'function voice(): void' nessalk/agent/quickshell/shell.qml && grep -q 'Mic on' nessalk/agent/quickshell/shell.qml && ok "panel: listen IPC + visible mic indicator" || bad "panel voice"
 # ---------------------------------------------------------------- Stage 5: several agents
 H5=$t/s5home; mkdir -p "$H5"
-D5=(GRAPHITE_AGENT_SHARE="$PWD/graphite/agent" GRAPHITE_AGENT_LLM="http://127.0.0.1:$port" GRAPHITE_AGENT_NO_START=1 HOME="$H5"
-    GRAPHITE_AGENT_SOCK="$t/run5/agent.sock" GRAPHITE_AGENT_DATA="$H5/data" PATH="$PWD/graphite/bin:$PATH" GRAPHITE_PATH="$PWD/graphite" HYPRLAND_INSTANCE_SIGNATURE="")
+D5=(NESSALK_AGENT_SHARE="$PWD/nessalk/agent" NESSALK_AGENT_LLM="http://127.0.0.1:$port" NESSALK_AGENT_NO_START=1 HOME="$H5"
+    NESSALK_AGENT_SOCK="$t/run5/agent.sock" NESSALK_AGENT_DATA="$H5/data" PATH="$PWD/nessalk/bin:$PATH" NESSALK_PATH="$PWD/nessalk" HYPRLAND_INSTANCE_SIGNATURE="")
 c5() { env "${D5[@]}" python3 "$A" "$@"; }
 a5() { : > "$t/req.log"; : > "$t/req.log.plan"; c5 ask --jsonl "$1" || true; }
 last5() { c5 audit "$(c5 history --json 1 | python3 -c 'import json,sys; print(json.load(sys.stdin)[0]["id"])')" --json; }
-c5 history >/dev/null; env "${D5[@]}" graphite-settings init
+c5 history >/dev/null; env "${D5[@]}" nessalk-settings init
 out=$(c5 agents --json); python3 - "$out" <<'PY' && ok "agents: system, settings, software, notes, help + general; each specialist has only its own tools" || bad "agent table: $out"
 import json, sys; d = json.loads(sys.argv[1]); a = {x["name"]: set(x["tools"]) for x in d["agents"]}
 acts = {"change_setting", "install_app", "remove_app"}
 assert d["mode"] == "on" and d["max_hops"] == 3 and list(a) == ["system", "settings", "software", "notes", "help", "general"]
-assert a["settings"] == {"change_setting", "graphite_help"} and a["software"] == {"install_app", "remove_app", "graphite_help", "propose_safe_action"}
+assert a["settings"] == {"change_setting", "nessalk_help"} and a["software"] == {"install_app", "remove_app", "nessalk_help", "propose_safe_action"}
 assert not (a["system"] & acts) and not (a["notes"] & acts) and not (a["help"] & acts) and a["notes"] == {"search_notes"}
 assert len(a["general"]) == 14 and "diagnose_system" in a["system"] and "propose_safe_action" in a["system"]
 assert "propose_safe_action" not in a["notes"] | a["help"] | a["settings"] and "diagnose_system" not in a["notes"] | a["help"]
@@ -458,9 +458,9 @@ grep -q '"type": "plan", "agents": \["general"\]' <<<"$out" && grep -q '"name": 
 out=$(a5 'PLAN:{"steps":[{"agent":"settings","task":"focus follows mouse 2"}]}|propose change_setting {"key": "follow_mouse", "value": "2"}')
 tl=$(head -1 "$t/req.log" | python3 -c 'import json,sys; print(" ".join(sorted(x["function"]["name"] for x in json.load(sys.stdin)["tools"])))')
 id=$(python3 -c 'import json,sys; [print(json.loads(l)["id"]) for l in sys.stdin if "\"action\"" in l]' <<<"$out" | tail -1)
-[[ $tl == "change_setting graphite_help" ]] && grep -q '"type": "agent", "n": 1, "of": 1, "name": "settings", "label": "Settings"' <<<"$out" && [[ -n $id ]] \
+[[ $tl == "change_setting nessalk_help" ]] && grep -q '"type": "agent", "n": 1, "of": 1, "name": "settings", "label": "Settings"' <<<"$out" && [[ -n $id ]] \
   && [[ $(c5 actions --json | python3 -c 'import json,sys; a=json.load(sys.stdin)[0]; print(a["state"], a["agent"])') == "awaiting_approval settings" ]] \
-  && [[ $(env "${D5[@]}" graphite-settings get follow_mouse) == 1 ]] && ok "settings agent: offered only its tools; its change is a proposal on the approval card (nothing changed)" || bad "settings hop: $tl $out"
+  && [[ $(env "${D5[@]}" nessalk-settings get follow_mouse) == 1 ]] && ok "settings agent: offered only its tools; its change is a proposal on the approval card (nothing changed)" || bad "settings hop: $tl $out"
 c5 deny "$id" >/dev/null
 out=$(a5 'PLAN:{"steps":[{"agent":"system","task":"version"},{"agent":"settings","task":"propose change_setting {\"key\": \"follow_mouse\", \"value\": \"3\"}"}]}|which version, then focus mode 3')
 ev=$(last5)
@@ -497,14 +497,14 @@ assert len(ga.parse_plan('{"steps":[{"agent":"system","task":"a"},{"agent":"syst
 assert ga.parse_plan('{"steps":[{"agent":"system","task":"a"},{"agent":"general","task":"b"}]}')[0] == [{"agent": "general", "task": ""}]
 assert ga.parse_plan('{"steps":[{"agent":"__import__","task":"a"}]}')[0] is None
 PY
-out=$(env "${D5[@]}" GRAPHITE_AGENT_HOP_TIME=1 python3 "$A" ask --jsonl 'PLAN:{"steps":[{"agent":"help","task":"slow"},{"agent":"system","task":"version"}]}|x' || true)
+out=$(env "${D5[@]}" NESSALK_AGENT_HOP_TIME=1 python3 "$A" ask --jsonl 'PLAN:{"steps":[{"agent":"help","task":"slow"},{"agent":"system","task":"version"}]}|x' || true)
 grep -q 'Stopped: time limit' <<<"$out" && [[ $(grep -c '"type": "agent"' <<<"$out") == 1 ]] && [[ $(c5 history --json | python3 -c 'import json,sys; print(json.load(sys.stdin)[0]["error"])') == "time limit" ]] \
   && ok "per-hop time limit stops the question (no further hops)" || bad "hop time: $out"
 c5 agents off >/dev/null; out=$(a5 version)
 [[ ! -s $t/req.log.plan ]] && grep -q '"type": "plan", "agents": \["general"\]' <<<"$out" && grep -q '"name": "os_release", "ok": true' <<<"$out" && [[ $(c5 status --json | js agents) == off ]] \
   && ok "agents off: no coordinator request, one agent with every tool (Stage 4 behaviour)" || bad "agents off: $out"
 c5 agents on >/dev/null
-grep -q 'm.type === "agent"' graphite/agent/quickshell/shell.qml && grep -q 'Multiple agents: ' graphite/agent/quickshell/shell.qml && grep -q 'modelData.agents' graphite/agent/quickshell/shell.qml \
+grep -q 'm.type === "agent"' nessalk/agent/quickshell/shell.qml && grep -q 'Multiple agents: ' nessalk/agent/quickshell/shell.qml && grep -q 'modelData.agents' nessalk/agent/quickshell/shell.qml \
   && ok "panel: shows which agent did what, per-question agents in History, on/off toggle" || bad "panel agents"
 # ---------------------------------------------------------------- Stage 6: optional Grok tier (local HTTPS mock only: no real API, no real key)
 H6=$t/s6home; mkdir -p "$H6" "$t/stbin" "$t/tls"
@@ -560,21 +560,21 @@ case $1 in store) cat > "$ST_SECRET" ;; lookup) [ -s "$ST_SECRET" ] && cat "$ST_
 SH
 chmod +x "$t/stbin/secret-tool"
 KEY=xai-FAKE0123456789abcdefTESTONLY0123456789
-D6=(GRAPHITE_AGENT_SHARE="$PWD/graphite/agent" GRAPHITE_AGENT_LLM="http://127.0.0.1:$port" GRAPHITE_AGENT_NO_START=1 HOME="$H6"
-    GRAPHITE_AGENT_SOCK="$t/run6/agent.sock" GRAPHITE_AGENT_DATA="$H6/data" PATH="$t/stbin:$PWD/graphite/bin:$PATH" GRAPHITE_PATH="$PWD/graphite"
-    HYPRLAND_INSTANCE_SIGNATURE="" ST_LOG="$t/st.log" ST_SECRET="$t/st.secret" GRAPHITE_AGENT_CLOUD_URL="https://127.0.0.1:$cport/v1" SSL_CERT_FILE="$t/tls/cert.pem")
+D6=(NESSALK_AGENT_SHARE="$PWD/nessalk/agent" NESSALK_AGENT_LLM="http://127.0.0.1:$port" NESSALK_AGENT_NO_START=1 HOME="$H6"
+    NESSALK_AGENT_SOCK="$t/run6/agent.sock" NESSALK_AGENT_DATA="$H6/data" PATH="$t/stbin:$PWD/nessalk/bin:$PATH" NESSALK_PATH="$PWD/nessalk"
+    HYPRLAND_INSTANCE_SIGNATURE="" ST_LOG="$t/st.log" ST_SECRET="$t/st.secret" NESSALK_AGENT_CLOUD_URL="https://127.0.0.1:$cport/v1" SSL_CERT_FILE="$t/tls/cert.pem")
 c6() { env "${D6[@]}" python3 "$A" "$@"; }
 a6() { : > "$t/req.log"; : > "$t/cloud.log"; env "${D6[@]}" "${E6[@]}" python3 "$A" ask --jsonl "$1" 2>&1 | tee -a "$t/all6.out" || true; }
 E6=(); cs() { c6 cloud status --json | python3 -c 'import json,sys; d=json.load(sys.stdin); print(" ".join(str(d[k]) for k in sys.argv[1:]))' "$@"; }
-c6 history >/dev/null; env "${D6[@]}" graphite-settings init
+c6 history >/dev/null; env "${D6[@]}" nessalk-settings init
 [[ $(cs enabled key model cap) == "False none grok-4.7 50" ]] && ok "grok: off by default, no key, model grok-4.7, 50 requests/day" || bad "grok defaults: $(cs enabled key model cap)"
 out=$(a6 version); [[ ! -s $t/cloud.log ]] && ! grep -q '"type": "backend"' <<<"$out" && grep -q '"name": "os_release", "ok": true' <<<"$out" && ok "grok off: nothing goes to the cloud, no cloud indicator" || bad "off: $out"
 out=$(c6 cloud on 2>&1 || true); grep -q 'Add your xAI API key first' <<<"$out" && [[ $(cs enabled) == False ]] && ok "grok: can't be switched on without a key" || bad "on without key: $out"
 out=$(echo "short key" | c6 cloud key 2>&1 || true); grep -q 'Not saved' <<<"$out" && ok "grok: a malformed key is refused" || bad "bad key: $out"
-out=$(echo "$KEY" | c6 cloud key); [[ $out == "Saved in your keyring." && $(cs key) == keyring && ! -e $H6/.config/graphite-agent/xai-api-key ]] \
-  && grep -q '^store --label=Graphite Agent: xAI API key service graphite-agent account xai-api-key$' "$t/st.log" && ! grep -q "$KEY" "$t/st.log" \
+out=$(echo "$KEY" | c6 cloud key); [[ $out == "Saved in your keyring." && $(cs key) == keyring && ! -e $H6/.config/nessalk-agent/xai-api-key ]] \
+  && grep -q '^store --label=Nessalk Agent: xAI API key service nessalk-agent account xai-api-key$' "$t/st.log" && ! grep -q "$KEY" "$t/st.log" \
   && ok "grok: key from stdin into the keyring (secret-tool store; the key is never an argument)" || bad "keyring: $out"
-out=$(echo "$KEY" | env "${D6[@]}" ST_FAIL=1 python3 "$A" cloud key); f=$H6/.config/graphite-agent/xai-api-key
+out=$(echo "$KEY" | env "${D6[@]}" ST_FAIL=1 python3 "$A" cloud key); f=$H6/.config/nessalk-agent/xai-api-key
 grep -q 'No keyring available' <<<"$out" && [[ $(stat -c %a "$f") == 600 && $(stat -c %a "${f%/*}") == 700 ]] && [[ $(env "${D6[@]}" ST_FAIL=1 python3 "$A" cloud status --json | python3 -c 'import json,sys; print(json.load(sys.stdin)["key"])') == file ]] \
   && ok "grok: no keyring -> a 0600 file in a 0700 dir" || bad "key file: $out"
 chmod 644 "$f"; [[ $(env "${D6[@]}" ST_FAIL=1 python3 "$A" cloud status --json | python3 -c 'import json,sys; print(json.load(sys.stdin)["key"])') == none ]] && ok "grok: a key file others can read is ignored" || bad "unsafe key file used"
@@ -591,7 +591,7 @@ assert "Grok in the cloud" in q["messages"][0]["content"]
 PY
 c6 cloud model grok-4.3 >/dev/null; a6 hello >/dev/null; grep -q '"model": "grok-4.3"' "$t/cloud.log" && ok "grok: the model name is configurable" || bad "model name"; c6 cloud model grok-4.7 >/dev/null
 out=$(a6 'propose change_setting {"key": "follow_mouse", "value": "2"}')
-grep -q '"type": "action"' <<<"$out" && [[ $(c6 actions --json | python3 -c 'import json,sys; print(json.load(sys.stdin)[0]["state"])') == awaiting_approval && $(env "${D6[@]}" graphite-settings get follow_mouse) == 1 ]] \
+grep -q '"type": "action"' <<<"$out" && [[ $(c6 actions --json | python3 -c 'import json,sys; print(json.load(sys.stdin)[0]["state"])') == awaiting_approval && $(env "${D6[@]}" nessalk-settings get follow_mouse) == 1 ]] \
   && ok "grok: a change is still only a proposal on the approval card" || bad "cloud proposal: $out"
 c6 deny "$(c6 actions --json | python3 -c 'import json,sys; print(json.load(sys.stdin)[0]["id"])')" >/dev/null
 mkdir -p "$H6/.config/hypr"; echo "bind = SUPER, Q, exec, kitty # MARKERCONFIGLINE" > "$H6/.config/hypr/hyprland.conf"
@@ -606,9 +606,9 @@ echo 401 > "$t/cloud.mode"; out=$(a6 hello); fb "xAI refused the API key (HTTP 4
 echo 500 > "$t/cloud.mode"; out=$(a6 hello); fb "xAI answered HTTP 500" "$out" && ok "grok fallback: HTTP 500 -> local" || bad "500: $out"
 echo drop > "$t/cloud.mode"; out=$(a6 hello); fb "the cloud connection dropped" "$out" && grep -q 'CLOUD half' <<<"$out" && ok "grok fallback: connection lost mid-answer -> local finishes it" || bad "drop: $out"
 rm -f "$t/cloud.mode"
-E6=(GRAPHITE_AGENT_CLOUD_URL="https://127.0.0.1:1/v1"); out=$(a6 hello); fb "couldn't reach the cloud" "$out" && ok "grok fallback: offline / unreachable -> local" || bad "unreachable: $out"
+E6=(NESSALK_AGENT_CLOUD_URL="https://127.0.0.1:1/v1"); out=$(a6 hello); fb "couldn't reach the cloud" "$out" && ok "grok fallback: offline / unreachable -> local" || bad "unreachable: $out"
 E6=(SSL_CERT_FILE=/dev/null); out=$(a6 hello); fb "the cloud's TLS certificate didn't verify" "$out" && [[ ! -s $t/cloud.log ]] && ok "grok: the TLS certificate is checked (untrusted -> local, key not sent)" || bad "tls: $out"
-E6=(GRAPHITE_AGENT_CLOUD_URL="http://example.org/v1"); out=$(a6 hello); fb "the cloud address must be https" "$out" && ok "grok: plain http (except localhost) is refused" || bad "http: $out"
+E6=(NESSALK_AGENT_CLOUD_URL="http://example.org/v1"); out=$(a6 hello); fb "the cloud address must be https" "$out" && ok "grok: plain http (except localhost) is refused" || bad "http: $out"
 E6=()
 c6 cloud cap 1 >/dev/null; env "${D6[@]}" python3 - "$t" <<'PY'
 import sys; sys.path.insert(0, sys.argv[1]); import ga
@@ -631,10 +631,10 @@ kill "$d6" 2>/dev/null; wait "$d6" 2>/dev/null || true
 [[ $(c6 history --json | python3 -c 'import json,sys; h=json.load(sys.stdin); print(sum(1 for x in h if x["cloud"]))') -ge 5 ]] && c6 audit --json | grep -q '"kind": "backend", "name": "cloud", "model": "grok-4.7"' \
   && ok "grok: history and audit record which answers went to the cloud" || bad "cloud audit"
 ! grep -rqa "$KEY" "$H6/data" "$t/all6.out" "$t/req.log" && ! c6 audit --json | grep -q "$KEY" && ok "grok: the key is never in the db, WAL, audit log or output" || bad "key leaked"
-out=$(c6 cloud forget-key); [[ $(cs key enabled) == "none False" && ! -e $t/st.secret ]] && grep -q '^clear service graphite-agent account xai-api-key$' "$t/st.log" && ok "grok: forget-key removes the key (keyring and file) and turns the tier off" || bad "forget-key: $out"
+out=$(c6 cloud forget-key); [[ $(cs key enabled) == "none False" && ! -e $t/st.secret ]] && grep -q '^clear service nessalk-agent account xai-api-key$' "$t/st.log" && ok "grok: forget-key removes the key (keyring and file) and turns the tier off" || bad "forget-key: $out"
 kill "$cmock" 2>/dev/null || true
-Q=graphite/agent/quickshell/shell.qml
-grep -q 'echoMode: TextInput.Password' "$Q" && grep -q 'command: \["graphite-agent", "cloud", "key"\]; stdinEnabled: true' "$Q" && grep -q 'Sent to Grok in the cloud' "$Q" && grep -q 'Grok: on' "$Q" \
+Q=nessalk/agent/quickshell/shell.qml
+grep -q 'echoMode: TextInput.Password' "$Q" && grep -q 'command: \["nessalk-agent", "cloud", "key"\]; stdinEnabled: true' "$Q" && grep -q 'Sent to Grok in the cloud' "$Q" && grep -q 'Grok: on' "$Q" \
   && ok "panel: Grok tab (password field -> stdin), on/off toggle, cloud indicator" || bad "panel grok"
-grep -A1 '^depends=' graphite/pkgs/graphite-agent/PKGBUILD | grep -q 'libsecret' && ok "graphite-agent depends on libsecret (secret-tool)" || bad "libsecret depend"
+grep -A1 '^depends=' nessalk/pkgs/nessalk-agent/PKGBUILD | grep -q 'libsecret' && ok "nessalk-agent depends on libsecret (secret-tool)" || bad "libsecret depend"
 exit $fail

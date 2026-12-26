@@ -1,26 +1,26 @@
 #!/bin/bash
-# Welcome wizard (graphite-welcome + backend + Quickshell window) and hardware polish
-# (graphite-hardware + graphite-monitor-hotplug). Mocked hyprctl, sbctl, fprintd, systemctl, nmcli,
-# avahi-browse, lpinfo, lsusb, pkexec and qs; fake lid/EFI state under GRAPHITE_HW_ROOT.
+# Welcome wizard (nessalk-welcome + backend + Quickshell window) and hardware polish
+# (nessalk-hardware + nessalk-monitor-hotplug). Mocked hyprctl, sbctl, fprintd, systemctl, nmcli,
+# avahi-browse, lpinfo, lsusb, pkexec and qs; fake lid/EFI state under NESSALK_HW_ROOT.
 # No root, no network, no compositor, no real hardware.
 set -u
 cd "$(dirname "$0")/.." || exit 1
 ok=0 fails=0; pass() { echo "ok   $1"; ok=$((ok+1)); }; fail() { echo "FAIL $1"; fails=$((fails+1)); }
 check() { if eval "$2"; then pass "$1"; else fail "$1"; fi; }
-R=$PWD; B=$R/graphite/bin
+R=$PWD; B=$R/nessalk/bin
 T=$(mktemp -d); trap 'rm -rf "$T"' EXIT
 M=$T/mock; mkdir -p "$M" "$T/home" "$T/run" "$T/hwroot"
-export HOME=$T/home XDG_RUNTIME_DIR=$T/run GRAPHITE_PATH=$R/graphite
+export HOME=$T/home XDG_RUNTIME_DIR=$T/run NESSALK_PATH=$R/nessalk
 LOG=$T/calls.log; : > "$LOG"
 mk() { printf '#!/bin/bash\necho "MOCK %s $*" >> "%s"\n%s\n' "$1" "$LOG" "$2" > "$M/$1"; chmod +x "$M/$1"; }
-export PATH="$M:$PATH" GRAPHITE_WELCOME_BIN=$M GRAPHITE_HW_BIN=$M GRAPHITE_HW_ROOT=$T/hwroot
+export PATH="$M:$PATH" NESSALK_WELCOME_BIN=$M NESSALK_HW_BIN=$M NESSALK_HW_ROOT=$T/hwroot
 
 # ---------------- mocks
 mk qs 'sleep 30'
 mk setsid 'shift 2>/dev/null; [ "${1:-}" = -f ] && shift; "$@" >/dev/null 2>&1 &'
-mk graphite-theme 'case $1 in set) echo "$2" > "$HOME/.config/graphite/theme"; echo "theme: $2";; esac'
-mk graphite-store 'exit 0'
-mk graphite-settings 'exit 0'
+mk nessalk-theme 'case $1 in set) echo "$2" > "$HOME/.config/nessalk/theme"; echo "theme: $2";; esac'
+mk nessalk-store 'exit 0'
+mk nessalk-settings 'exit 0'
 mk kitty 'exit 0'
 mk nmcli 'case "$*" in *"general"*) echo "connected:full";; *"TYPE,STATE,CONNECTION"*) echo "wifi:connected:HomeNet"; echo "ethernet:unavailable:";; *"WIFI"*) echo enabled;; *"TYPE"*) echo wifi; echo ethernet;; esac'
 mk powerprofilesctl 'echo balanced'
@@ -37,23 +37,23 @@ mk hyprctl 'if [[ ${1:-} == keyword ]]; then echo ok; else cat "$MOCKSTATE/monit
 export MOCKSTATE=$T/state; mkdir -p "$MOCKSTATE"
 
 # ================= Welcome backend
-WB=$B/graphite-welcome-backend
-mkdir -p "$HOME/.config/graphite"; echo graphite-nord > "$HOME/.config/graphite/theme"
+WB=$B/nessalk-welcome-backend
+mkdir -p "$HOME/.config/nessalk"; echo nessalk-nord > "$HOME/.config/nessalk/theme"
 out=$(python3 "$WB" status --json); rc=$?
 check "welcome status --json: ok JSON with done/network/displays/theme/gpu/snapper/printers/fingerprint/secureboot" \
-  '[[ $rc == 0 ]] && python3 -c "import json,sys; d=json.loads(sys.argv[1]); assert d[\"ok\"] and d[\"done\"] is False; [d[k] for k in (\"network\",\"displays\",\"theme\",\"gpu\",\"power\",\"snapper\",\"printers\",\"fingerprint\",\"secureboot\")]; assert d[\"network\"][\"connected\"] and d[\"theme\"][\"current\"]==\"graphite-nord\"; assert \"graphite-teal\" in d[\"theme\"][\"available\"]" "$out"'
+  '[[ $rc == 0 ]] && python3 -c "import json,sys; d=json.loads(sys.argv[1]); assert d[\"ok\"] and d[\"done\"] is False; [d[k] for k in (\"network\",\"displays\",\"theme\",\"gpu\",\"power\",\"snapper\",\"printers\",\"fingerprint\",\"secureboot\")]; assert d[\"network\"][\"connected\"] and d[\"theme\"][\"current\"]==\"nessalk-nord\"; assert \"nessalk-teal\" in d[\"theme\"][\"available\"]" "$out"'
 out=$(python3 "$WB" status)
 check "welcome status (no --json) prints the same JSON" 'python3 -c "import json,sys; json.loads(sys.argv[1])" "$out"'
-python3 "$WB" complete --dont-show-again >/dev/null; check "complete --dont-show-again writes ~/.config/graphite/welcome-done" '[[ -f $HOME/.config/graphite/welcome-done ]]'
+python3 "$WB" complete --dont-show-again >/dev/null; check "complete --dont-show-again writes ~/.config/nessalk/welcome-done" '[[ -f $HOME/.config/nessalk/welcome-done ]]'
 check "status reports done=true after complete" 'python3 "$WB" status --json | grep -q "\"done\": true"'
-python3 "$WB" reset >/dev/null; check "reset removes the marker" '[[ ! -f $HOME/.config/graphite/welcome-done ]]'
-python3 "$WB" complete >/dev/null; check "complete (no flag) writes the marker" '[[ -f $HOME/.config/graphite/welcome-done ]]'
+python3 "$WB" reset >/dev/null; check "reset removes the marker" '[[ ! -f $HOME/.config/nessalk/welcome-done ]]'
+python3 "$WB" complete >/dev/null; check "complete (no flag) writes the marker" '[[ -f $HOME/.config/nessalk/welcome-done ]]'
 python3 "$WB" reset >/dev/null
-out=$(python3 "$WB" set-theme graphite-teal); rc=$?
-check "set-theme valid preset delegates to graphite-theme set" '[[ $rc == 0 ]] && grep -q "MOCK graphite-theme set graphite-teal" "$LOG" && [[ $(cat "$HOME/.config/graphite/theme") == graphite-teal ]]'
-for bad in '../../etc' 'no-such-theme' 'Graphite-Teal' 'a;id' '$(id)' 'x|y' '-h' ''; do
+out=$(python3 "$WB" set-theme nessalk-teal); rc=$?
+check "set-theme valid preset delegates to nessalk-theme set" '[[ $rc == 0 ]] && grep -q "MOCK nessalk-theme set nessalk-teal" "$LOG" && [[ $(cat "$HOME/.config/nessalk/theme") == nessalk-teal ]]'
+for bad in '../../etc' 'no-such-theme' 'Nessalk-Teal' 'a;id' '$(id)' 'x|y' '-h' ''; do
   : > "$LOG"; python3 "$WB" set-theme "$bad" >/dev/null 2>&1; rc=$?
-  check "set-theme rejects bad preset '$bad' (exit 2, graphite-theme not called)" '[[ $rc == 2 ]] && ! grep -q "MOCK graphite-theme" "$LOG"'
+  check "set-theme rejects bad preset '$bad' (exit 2, nessalk-theme not called)" '[[ $rc == 2 ]] && ! grep -q "MOCK nessalk-theme" "$LOG"'
 done
 python3 "$WB" set-theme >/dev/null 2>&1; check "set-theme without preset rejected" '[[ $? == 2 ]]'
 for app in store settings backups displays hardware; do
@@ -61,7 +61,7 @@ for app in store settings backups displays hardware; do
   check "open-app $app launches the tool (ok JSON)" '[[ $rc == 0 ]] && grep -q "\"ok\": true" <<<"$out"'
 done
 sleep 0.3
-check "open-app store -> graphite-store, settings/backups -> graphite-settings" 'grep -q "MOCK graphite-store" "$LOG" && [[ $(grep -c "MOCK graphite-settings" "$LOG") -ge 2 ]]'
+check "open-app store -> nessalk-store, settings/backups -> nessalk-settings" 'grep -q "MOCK nessalk-store" "$LOG" && [[ $(grep -c "MOCK nessalk-settings" "$LOG") -ge 2 ]]'
 for bad in 'terminal' 'store;id' '../store' 'STORE'; do
   python3 "$WB" open-app "$bad" >/dev/null 2>&1; check "open-app rejects '$bad'" '[[ $? == 2 ]]'
 done
@@ -72,63 +72,63 @@ done
 check "welcome backend never uses a shell (no shell=True, no os.system)" '! grep -Eq "shell *= *True|os\.system|os\.popen" "$WB"'
 
 # ================= launcher + --autostart logic
-WL=$B/graphite-welcome
-qs_running() { pgrep -f 'qs -c graphite-welcome' >/dev/null; }
-stop_qs() { pkill -f 'qs -c graphite-welcome' 2>/dev/null; sleep 0.2; }
-rm -f "$HOME/.config/graphite/firstboot-done" "$HOME/.config/graphite/welcome-done"
+WL=$B/nessalk-welcome
+qs_running() { pgrep -f 'qs -c nessalk-welcome' >/dev/null; }
+stop_qs() { pkill -f 'qs -c nessalk-welcome' 2>/dev/null; sleep 0.2; }
+rm -f "$HOME/.config/nessalk/firstboot-done" "$HOME/.config/nessalk/welcome-done"
 out=$(bash "$WL" --autostart); rc=$?
 check "--autostart waits while the guided first-boot setup is unfinished (exit 0, no window)" '[[ $rc == 0 && -z $out ]] && ! qs_running'
-touch "$HOME/.config/graphite/firstboot-done"
+touch "$HOME/.config/nessalk/firstboot-done"
 bash "$WL" --autostart; sleep 0.5
 check "--autostart opens the wizard when not done and first-boot setup finished" 'qs_running'
 stop_qs
-touch "$HOME/.config/graphite/welcome-done"
+touch "$HOME/.config/nessalk/welcome-done"
 out=$(bash "$WL" --autostart); rc=$?; sleep 0.3
 check "--autostart exits 0 quietly when welcome-done exists" '[[ $rc == 0 && -z $out ]] && ! qs_running'
 bash "$WL" open; sleep 0.5
 check "plain open always opens the wizard (even when done)" 'qs_running'
 stop_qs
-check "launcher copies Colors.qml from the bar and shell.qml from skel when missing" 'mkdir -p "$HOME/.config/quickshell/graphite-bar"; echo x > "$HOME/.config/quickshell/graphite-bar/Colors.qml"; bash "$WL" open; sleep 0.3; [[ -f $HOME/.config/quickshell/graphite-welcome/Colors.qml ]]'
+check "launcher copies Colors.qml from the bar and shell.qml from skel when missing" 'mkdir -p "$HOME/.config/quickshell/nessalk-bar"; echo x > "$HOME/.config/quickshell/nessalk-bar/Colors.qml"; bash "$WL" open; sleep 0.3; [[ -f $HOME/.config/quickshell/nessalk-welcome/Colors.qml ]]'
 stop_qs
-check "status/reset/complete" 'bash "$WL" status | grep -q "welcome=done" && bash "$WL" reset >/dev/null && bash "$WL" status | grep -q pending && bash "$WL" complete >/dev/null && [[ -f $HOME/.config/graphite/welcome-done ]]'
+check "status/reset/complete" 'bash "$WL" status | grep -q "welcome=done" && bash "$WL" reset >/dev/null && bash "$WL" status | grep -q pending && bash "$WL" complete >/dev/null && [[ -f $HOME/.config/nessalk/welcome-done ]]'
 bash "$WL" 'open;id' >/dev/null 2>&1; check "launcher rejects unknown argument" '[[ $? == 2 ]]'
 bash "$WL" status-json | python3 -c 'import json,sys; json.load(sys.stdin)' && pass "launcher status-json passes through to the backend" || fail "launcher status-json"
 check "launcher never uses pkill -x qs" '! grep -q "pkill -x qs" "$WL"'
-rm -f "$HOME/.config/graphite/welcome-done"
+rm -f "$HOME/.config/nessalk/welcome-done"
 
 # ================= QML structure
-Q=$R/graphite/config/quickshell/graphite-welcome/shell.qml
+Q=$R/nessalk/config/quickshell/nessalk-welcome/shell.qml
 check "QML: 5 steps (Welcome, Network & Display, Theme & Look, Hardware & Safety, Apps & Backups)" \
   'grep -q "readonly property var steps: \[\"Welcome\", \"Network & Display\", \"Theme & Look\", \"Hardware & Safety\", \"Apps & Backups\"\]" "$Q" && for i in 0 1 2 3 4; do grep -q "root.step === $i" "$Q"; done'
 check "QML: step indicator, Back / Next / Skip / Finish buttons" 'grep -q "step indicator" "$Q" && grep -q "label: \"Back\"" "$Q" && grep -q "\"Next\" : \"Finish\"" "$Q" && grep -q "label: \"Skip\"" "$Q"'
-check "QML: Design 3 logo switches light/dark by background lightness" 'grep -q "graphiteos-light.svg" "$Q" && grep -q "graphiteos.svg" "$Q" && grep -q "hslLightness > 0.5" "$Q"'
+check "QML: Design 3 logo switches light/dark by background lightness" 'grep -q "nessalkos-light.svg" "$Q" && grep -q "nessalkos.svg" "$Q" && grep -q "hslLightness > 0.5" "$Q"'
 check "QML: uses Colors theme tokens" 'grep -q "Colors.background" "$Q" && grep -q "Colors.accent" "$Q" && grep -q "Colors.foreground" "$Q"'
 check "QML: Don't show on next login checkbox" 'grep -q "Don.t show on next login" "$Q"'
 check "QML: theme preset switcher calls set-theme" 'grep -q "\"set-theme\"" "$Q"'
 check "QML: hardware pills - Graphics, Power, Snapshots, Printers, Fingerprint, Secure Boot" 'for p in Graphics Power Snapshots Printers Fingerprint "Secure Boot"; do grep -q "title: \"$p\"" "$Q" || exit 1; done'
 check "QML: Store / Settings / Backups buttons" 'grep -q "\"open-app\", \"store\"" "$Q" && grep -q "\"open-app\", \"settings\"" "$Q" && grep -q "\"open-app\", \"backups\"" "$Q"'
-check "QML: window title Welcome to Graphite" 'grep -q "title: \"Welcome to Graphite\"" "$Q"'
+check "QML: window title Welcome to Nessalk" 'grep -q "title: \"Welcome to Nessalk\"" "$Q"'
 check "QML: balanced braces" 'python3 -c "import sys; s=open(sys.argv[1]).read(); sys.exit(s.count(chr(123)) != s.count(chr(125)))" "$Q"'
-check "no forbidden pkill -x qs / pgrep -x qs in new files" '! grep -Eq "(pkill|pgrep) -x qs" "$WL" "$Q" "$B/graphite-monitor-hotplug"'
+check "no forbidden pkill -x qs / pgrep -x qs in new files" '! grep -Eq "(pkill|pgrep) -x qs" "$WL" "$Q" "$B/nessalk-monitor-hotplug"'
 if command -v qmllint >/dev/null; then qmllint "$Q" >/dev/null 2>&1 && pass "qmllint clean" || echo "note qmllint reported issues (may lack Quickshell imports)"; fi
 
 # ================= theme + CLI + autostart wiring
-check "graphite-theme writes Colors.qml for graphite-welcome" 'grep -q "quickshell/graphite-welcome/Colors.qml" "$B/graphite-theme"'
-TH=$(mktemp -d); HOME=$TH GRAPHITE_PATH=$R/graphite bash "$B/graphite-theme" set graphite-light >/dev/null 2>&1
-check "graphite-theme set renders graphite-welcome/Colors.qml" '[[ -s $TH/.config/quickshell/graphite-welcome/Colors.qml ]] && grep -q "background" "$TH/.config/quickshell/graphite-welcome/Colors.qml"'
+check "nessalk-theme writes Colors.qml for nessalk-welcome" 'grep -q "quickshell/nessalk-welcome/Colors.qml" "$B/nessalk-theme"'
+TH=$(mktemp -d); HOME=$TH NESSALK_PATH=$R/nessalk bash "$B/nessalk-theme" set nessalk-light >/dev/null 2>&1
+check "nessalk-theme set renders nessalk-welcome/Colors.qml" '[[ -s $TH/.config/quickshell/nessalk-welcome/Colors.qml ]] && grep -q "background" "$TH/.config/quickshell/nessalk-welcome/Colors.qml"'
 HOME=$T/home
 check "hyprland.conf + lua autostart start the wizard with --autostart and the hotplug helper" \
-  'grep -q "^exec-once = graphite-welcome --autostart" graphite/config/hypr/hyprland.conf && grep -q "^exec-once = graphite-monitor-hotplug" graphite/config/hypr/hyprland.conf && grep -q "run graphite-welcome --autostart" "$B/graphite-hypr-autostart" && grep -q "run graphite-monitor-hotplug" "$B/graphite-hypr-autostart"'
-check "graphite welcome dispatches to graphite-welcome" 'grep -q "^  welcome) graphite-welcome" "$B/graphite"'
-check "graphite hardware dispatches to graphite-hardware" 'grep -q "^  hardware)" "$B/graphite" && bash "$B/graphite" hardware --help | grep -q "graphite-hardware"'
-check "graphite help lists welcome + hardware" 'bash "$B/graphite" help | grep -q "welcome \[open" && bash "$B/graphite" help | grep -q "hardware status"'
-check "desktop entry + XDG autostart entry (Exec=graphite-welcome --autostart)" 'grep -q "^Exec=graphite-welcome$" graphite/assets/applications/graphite-welcome.desktop && grep -q "^Exec=graphite-welcome --autostart$" graphite/assets/autostart/graphite-welcome.desktop'
-check "PKGBUILD pkgrel >= 42 and installs desktop + autostart entries" '[[ $(sed -n "s/^pkgrel=//p" graphite/pkgs/graphite-config/PKGBUILD) -ge 42 ]] && grep -q "usr/share/applications/graphite-welcome.desktop" graphite/pkgs/graphite-config/PKGBUILD && grep -q "etc/xdg/autostart/graphite-welcome.desktop" graphite/pkgs/graphite-config/PKGBUILD'
-check "migration for existing users exists and starts with an echo" '[[ -f graphite/migrations/1798200000.sh ]] && sed -n 2p graphite/migrations/1798200000.sh | grep -q "^echo "'
-for p in cups nss-mdns avahi fprintd sbctl; do check "base.txt has $p (one per line)" 'grep -qx "$p" graphite/packages/base.txt'; done
+  'grep -q "^exec-once = nessalk-welcome --autostart" nessalk/config/hypr/hyprland.conf && grep -q "^exec-once = nessalk-monitor-hotplug" nessalk/config/hypr/hyprland.conf && grep -q "run nessalk-welcome --autostart" "$B/nessalk-hypr-autostart" && grep -q "run nessalk-monitor-hotplug" "$B/nessalk-hypr-autostart"'
+check "nessalk welcome dispatches to nessalk-welcome" 'grep -q "^  welcome) nessalk-welcome" "$B/nessalk"'
+check "nessalk hardware dispatches to nessalk-hardware" 'grep -q "^  hardware)" "$B/nessalk" && bash "$B/nessalk" hardware --help | grep -q "nessalk-hardware"'
+check "nessalk help lists welcome + hardware" 'bash "$B/nessalk" help | grep -q "welcome \[open" && bash "$B/nessalk" help | grep -q "hardware status"'
+check "desktop entry + XDG autostart entry (Exec=nessalk-welcome --autostart)" 'grep -q "^Exec=nessalk-welcome$" nessalk/assets/applications/nessalk-welcome.desktop && grep -q "^Exec=nessalk-welcome --autostart$" nessalk/assets/autostart/nessalk-welcome.desktop'
+check "PKGBUILD pkgrel >= 42 and installs desktop + autostart entries" '[[ $(sed -n "s/^pkgrel=//p" nessalk/pkgs/nessalk-config/PKGBUILD) -ge 42 ]] && grep -q "usr/share/applications/nessalk-welcome.desktop" nessalk/pkgs/nessalk-config/PKGBUILD && grep -q "etc/xdg/autostart/nessalk-welcome.desktop" nessalk/pkgs/nessalk-config/PKGBUILD'
+check "migration for existing users exists and starts with an echo" '[[ -f nessalk/migrations/1798200000.sh ]] && sed -n 2p nessalk/migrations/1798200000.sh | grep -q "^echo "'
+for p in cups nss-mdns avahi fprintd sbctl; do check "base.txt has $p (one per line)" 'grep -qx "$p" nessalk/packages/base.txt'; done
 
 # ================= hardware: printers
-HW=$B/graphite-hardware
+HW=$B/nessalk-hardware
 NS=$T/hwroot/etc; mkdir -p "$NS"
 printf 'hosts: mymachines resolve [!UNAVAIL=return] files myhostname dns\n' > "$NS/nsswitch.conf"
 out=$(python3 "$HW" printers status --json)
@@ -184,7 +184,7 @@ mons() { echo "$1" > "$MOCKSTATE/monitors.json"; }
 LAPTOP_ONLY='[{"name":"eDP-1","disabled":false,"width":1920,"height":1080,"refreshRate":60,"scale":1}]'
 DOCK_OPEN='[{"name":"eDP-1","disabled":false,"width":1920,"height":1080,"refreshRate":60,"scale":1},{"name":"DP-2","disabled":false,"width":2560,"height":1440,"refreshRate":75,"scale":1}]'
 DOCK_OFF='[{"name":"eDP-1","disabled":true,"width":1920,"height":1080,"refreshRate":60,"scale":1},{"name":"DP-2","disabled":false,"width":2560,"height":1440,"refreshRate":75,"scale":1}]'
-SF=$HOME/.local/state/graphite/dock-disabled
+SF=$HOME/.local/state/nessalk/dock-disabled
 out=$(python3 "$HW" monitors status --json); check "monitors status lists monitors" 'grep -q "eDP-1" <<<"$(mons "$LAPTOP_ONLY"; python3 "$HW" monitors status --json)"'
 lid closed; mons "$LAPTOP_ONLY"; : > "$LOG"
 out=$(python3 "$HW" monitors apply-dock); rc=$?
@@ -224,7 +224,7 @@ check "hardware never uses a shell (no shell=True, no os.system)" '! grep -Eq "s
 check "hardware never enrolls Secure Boot keys" '! grep -Eq "run\(\[.*(create-keys|enroll-keys)" "$HW"'
 
 # ================= hotplug helper
-HP=$B/graphite-monitor-hotplug
+HP=$B/nessalk-monitor-hotplug
 python3 "$HP" --bogus >/dev/null 2>&1; check "hotplug rejects unknown option" '[[ $? == 2 ]]'
 lid closed; mons "$DOCK_OPEN"; : > "$LOG"
 python3 "$HP" --once; check "hotplug --once runs apply-dock" 'grep -q "MOCK hyprctl keyword monitor eDP-1,disable" "$LOG"'

@@ -1,13 +1,13 @@
 #!/usr/bin/env bash
-# Detach-sign checksum files with the Graphite repo signing key (same key flow as packages and the
+# Detach-sign checksum files with the Nessalk repo signing key (same key flow as packages and the
 # repo db: docs/package-repo.md). Writes FILE.asc (ASCII-armored detached signature) next to each
 # FILE and verifies it against the exported public key before returning.
-#   GRAPHITE_SIGN_KEY=<fingerprint> tools/sign-checksums.sh out/graphite-*.iso.sha256 [SHA256SUMS ...]
+#   NESSALK_SIGN_KEY=<fingerprint> tools/sign-checksums.sh out/nessalk-*.iso.sha256 [SHA256SUMS ...]
 # GNUPGHOME selects the keyring (default ~/.gnupg). The key is only ever referenced by
-# fingerprint/id; this script never prints key material. build.sh calls it when GRAPHITE_SIGN_KEY is set.
+# fingerprint/id; this script never prints key material. build.sh calls it when NESSALK_SIGN_KEY is set.
 set -euo pipefail
-KEY=${GRAPHITE_SIGN_KEY:-}
-[[ -n $KEY ]] || { echo "sign-checksums: set GRAPHITE_SIGN_KEY to the signing key fingerprint" >&2; exit 1; }
+KEY=${NESSALK_SIGN_KEY:-}
+[[ -n $KEY ]] || { echo "sign-checksums: set NESSALK_SIGN_KEY to the signing key fingerprint" >&2; exit 1; }
 (($#)) || { echo "usage: sign-checksums.sh FILE..." >&2; exit 1; }
 fpr=$(gpg --batch --with-colons --fingerprint "$KEY" 2>/dev/null | awk -F: '/^fpr/{print $10; exit}')
 [[ -n $fpr ]] || { echo "sign-checksums: key $KEY not found in the keyring (GNUPGHOME=${GNUPGHOME:-~/.gnupg})" >&2; exit 1; }

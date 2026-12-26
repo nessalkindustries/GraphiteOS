@@ -3,8 +3,8 @@
 # checkbox and CLI. No VM, no package installs, no sudo.
 set -u
 R=$(cd "$(dirname "$0")/.." && pwd)
-FB=$R/graphite/bin/graphite-firstboot
-QML=$R/graphite/config/quickshell/graphite-firstboot/shell.qml
+FB=$R/nessalk/bin/nessalk-firstboot
+QML=$R/nessalk/config/quickshell/nessalk-firstboot/shell.qml
 fails=0
 ok=0
 has() {
@@ -29,16 +29,16 @@ if [ "$out2" = "$out" ]; then echo "ok   kernel status matches bare kernel"; ok=
 else echo "FAIL kernel status vs bare: [$out2] vs [$out]"; fails=$((fails+1)); fi
 
 err=$("$FB" kernel bogus 2>&1); rc=$?
-if [ "$rc" -ne 0 ] && grep -q 'usage: graphite-firstboot kernel' <<<"$err"; then
+if [ "$rc" -ne 0 ] && grep -q 'usage: nessalk-firstboot kernel' <<<"$err"; then
   echo "ok   unknown kernel subcommand is rejected"; ok=$((ok+1))
 else
   echo "FAIL unknown kernel subcommand rc=$rc err=[$err]"; fails=$((fails+1))
 fi
 
 help=$("$FB" --help 2>&1 || true)
-has "$help" "graphite-firstboot kernel" "help mentions kernel"
+has "$help" "nessalk-firstboot kernel" "help mentions kernel"
 has "$help" "linux-zen" "help mentions linux-zen"
-has "$FB" "sudo graphite perf kernel zen" "CLI install path runs graphite perf kernel zen"
+has "$FB" "sudo nessalk perf kernel zen" "CLI install path runs nessalk perf kernel zen"
 if grep -q 'remain the default' "$FB"; then
   echo "ok   CLI comments keep linux as the default"; ok=$((ok+1))
 else
@@ -54,7 +54,7 @@ fi
 echo "== QML =="
 has "$QML" "Performance kernel (linux-zen)" "QML label is Performance kernel (linux-zen)"
 has "$QML" "GRUB Advanced options" "QML notes zen appears under GRUB Advanced options"
-has "$QML" 'graphite-firstboot", "kernel", "zen"' "QML ticks run graphite-firstboot kernel zen"
+has "$QML" 'nessalk-firstboot", "kernel", "zen"' "QML ticks run nessalk-firstboot kernel zen"
 has "$QML" "unchecked by default" "QML says unchecked by default"
 has "$QML" "remain the default" "QML says linux remains the default"
 if grep -q 'root.zen === "installed"' "$QML" && grep -q 'property string zen: ""' "$QML"; then
@@ -80,15 +80,15 @@ has "$R/README.md" "unchecked checkbox in first-boot setup" "README perf options
 has "$R/docs/hardware-test-checklist.md" "Performance kernel (linux-zen)" "hardware checklist mentions the option"
 
 echo "== package =="
-# The first-boot linux-zen option shipped in graphite-config pkgrel 31. Derive the pkgrel from the
+# The first-boot linux-zen option shipped in nessalk-config pkgrel 31. Derive the pkgrel from the
 # PKGBUILD (it moves with every release) and check it is a plain number at or above that floor,
-# and that pkgver matches graphite/VERSION, so the option cannot ship in an older package.
-PKG=$R/graphite/pkgs/graphite-config/PKGBUILD
+# and that pkgver matches nessalk/VERSION, so the option cannot ship in an older package.
+PKG=$R/nessalk/pkgs/nessalk-config/PKGBUILD
 rel=$(sed -n 's/^pkgrel=//p' "$PKG"); ver=$(sed -n 's/^pkgver=//p' "$PKG"); FLOOR=31
-if [[ $rel =~ ^[0-9]+$ ]] && [ "$rel" -ge "$FLOOR" ]; then echo "ok   graphite-config pkgrel=$rel (>= $FLOOR, the release with the first-boot option)"; ok=$((ok+1))
-else echo "FAIL graphite-config pkgrel must be a number >= $FLOOR, got '$rel'"; fails=$((fails+1)); fi
-if [ "$ver" = "$(tr -d '[:space:]' < "$R/graphite/VERSION")" ]; then echo "ok   graphite-config pkgver=$ver matches graphite/VERSION"; ok=$((ok+1))
-else echo "FAIL graphite-config pkgver '$ver' differs from graphite/VERSION"; fails=$((fails+1)); fi
+if [[ $rel =~ ^[0-9]+$ ]] && [ "$rel" -ge "$FLOOR" ]; then echo "ok   nessalk-config pkgrel=$rel (>= $FLOOR, the release with the first-boot option)"; ok=$((ok+1))
+else echo "FAIL nessalk-config pkgrel must be a number >= $FLOOR, got '$rel'"; fails=$((fails+1)); fi
+if [ "$ver" = "$(tr -d '[:space:]' < "$R/nessalk/VERSION")" ]; then echo "ok   nessalk-config pkgver=$ver matches nessalk/VERSION"; ok=$((ok+1))
+else echo "FAIL nessalk-config pkgver '$ver' differs from nessalk/VERSION"; fails=$((fails+1)); fi
 
 echo "firstboot-check ok=$ok fails=$fails"
 exit $((fails>0))

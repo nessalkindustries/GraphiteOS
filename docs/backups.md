@@ -1,16 +1,16 @@
 # Encrypted backups
 
-GraphiteOS includes encrypted, deduplicated backups built on [restic](https://restic.net)
+NessalkOS includes encrypted, deduplicated backups built on [restic](https://restic.net)
 (Arch `extra` package `restic`). Files are encrypted and authenticated on your computer before
 anything is written to the destination, so a USB drive, NAS or cloud bucket only ever holds
 ciphertext. Use them from **Settings > Backups** (Super+I) or from the command line
-(`graphite backup …`, same as `graphite-backup …`).
+(`nessalk backup …`, same as `nessalk-backup …`).
 
 ## Destinations
 
 | Type | `--target` | Notes |
 |---|---|---|
-| `local` | `/run/media/<you>/<USB>/graphite-backup` | USB drive, external disk or any local folder. The folder must exist and be writable. If it is on the same disk as `/`, `configure` warns and backups refuse to run unless you pass `--allow-same-filesystem` (a disk failure would lose both copies). |
+| `local` | `/run/media/<you>/<USB>/nessalk-backup` | USB drive, external disk or any local folder. The folder must exist and be writable. If it is on the same disk as `/`, `configure` warns and backups refuse to run unless you pass `--allow-same-filesystem` (a disk failure would lose both copies). |
 | `sftp` | `sftp:user@host:/path` or `sftp:user@host:port:/path` | A NAS or server over SSH. Uses your SSH keys / agent (`~/.ssh`); password login is not stored. |
 | `s3` | `s3:https://<account>.r2.cloudflarestorage.com/<bucket>[/path]` | Any S3-compatible storage, including Cloudflare R2. Credentials never go in the URL. |
 
@@ -18,9 +18,9 @@ ciphertext. Use them from **Settings > Backups** (Super+I) or from the command l
 
 | File | Mode | Contents |
 |---|---|---|
-| `~/.config/graphite/backup.json` | `0600` | Destination type and URI, folders, extra excludes, retention |
-| `~/.config/graphite/backup.env` | `0600` | `RESTIC_PASSWORD`, and for S3/R2 `AWS_ACCESS_KEY_ID` / `AWS_SECRET_ACCESS_KEY` |
-| `~/.local/state/graphite/backup-last.json` | `0600` | Time, result and snapshot id of the last backup; last verify |
+| `~/.config/nessalk/backup.json` | `0600` | Destination type and URI, folders, extra excludes, retention |
+| `~/.config/nessalk/backup.env` | `0600` | `RESTIC_PASSWORD`, and for S3/R2 `AWS_ACCESS_KEY_ID` / `AWS_SECRET_ACCESS_KEY` |
+| `~/.local/state/nessalk/backup-last.json` | `0600` | Time, result and snapshot id of the last backup; last verify |
 
 Secrets are only read from a file (`--password-file`) or stdin (`--password-stdin`,
 `--s3-key-id-stdin`, `--s3-secret-stdin`; S3 keys can also come from the environment). They are
@@ -29,30 +29,30 @@ handed to restic only through its environment. Status output shows a masked dest
 (`sftp:a***@nas.local:/backups`, `s3:https://…r2.cloudflarestorage.com/bu***`).
 
 **Keep the encryption password somewhere safe.** Without it the backups cannot be restored, and
-Graphite cannot recover it for you.
+Nessalk cannot recover it for you.
 
 ## Command line
 
 ```sh
 # USB drive
-printf '%s\n' 'correct horse battery staple' | graphite backup configure --type local \
-    --target /run/media/$USER/USB/graphite-backup --password-stdin
+printf '%s\n' 'correct horse battery staple' | nessalk backup configure --type local \
+    --target /run/media/$USER/USB/nessalk-backup --password-stdin
 
 # NAS over SFTP
-graphite backup configure --type sftp --target sftp:me@nas.local:/volume1/graphite --password-file /path/to/pw
+nessalk backup configure --type sftp --target sftp:me@nas.local:/volume1/nessalk --password-file /path/to/pw
 
 # Cloudflare R2 (keys from the environment)
-AWS_ACCESS_KEY_ID=... AWS_SECRET_ACCESS_KEY=... graphite backup configure --type s3 \
+AWS_ACCESS_KEY_ID=... AWS_SECRET_ACCESS_KEY=... nessalk backup configure --type s3 \
     --target s3:https://<account>.r2.cloudflarestorage.com/my-bucket --password-stdin < /path/to/pw
 
-graphite backup init                 # create the encrypted repository (once)
-graphite backup run                  # back up, then apply retention
-graphite backup run --dry-run        # show what would happen; writes nothing
-graphite backup status [--json]
-graphite backup snapshots [--json]
-graphite backup restore --snapshot latest --target ~/Restored-backup-20261221
-graphite backup verify               # restic check --read-data-subset=5%
-graphite backup schedule enable|disable|status
+nessalk backup init                 # create the encrypted repository (once)
+nessalk backup run                  # back up, then apply retention
+nessalk backup run --dry-run        # show what would happen; writes nothing
+nessalk backup status [--json]
+nessalk backup snapshots [--json]
+nessalk backup restore --snapshot latest --target ~/Restored-backup-20261221
+nessalk backup verify               # restic check --read-data-subset=5%
+nessalk backup schedule enable|disable|status
 ```
 
 Options for `configure`: `--include DIR` (repeatable, default your home folder),
@@ -80,11 +80,11 @@ other system folders, so a restore never overwrites your current files.
 
 ## Daily schedule
 
-`graphite-backup.timer` (systemd user timer) runs `graphite-backup.service` once a day
+`nessalk-backup.timer` (systemd user timer) runs `nessalk-backup.service` once a day
 (`OnCalendar=daily`, `Persistent=true` so a missed run happens after the next login,
 `RandomizedDelaySec=15m`, low CPU/IO priority). It is **off until you turn it on** in
-Settings > Backups or with `graphite backup schedule enable`. The service only runs when
-`~/.config/graphite/backup.json` exists. Units live in `/usr/lib/systemd/user/`.
+Settings > Backups or with `nessalk backup schedule enable`. The service only runs when
+`~/.config/nessalk/backup.json` exists. Units live in `/usr/lib/systemd/user/`.
 
 ## Settings > Backups
 
@@ -92,7 +92,7 @@ The Backups tab shows a status pill, the destination type and masked destination
 time and result, and a daily schedule switch. **Back Up Now**, **Verify Integrity**,
 **Configure Target** (Local USB / disk, NAS (SFTP), S3 / Cloudflare R2; password and key fields are
 masked and sent to the backend over stdin) and the **Snapshots** list with a restore folder and
-preview. The window calls `graphite-settings-backend backups …`, which calls `graphite-backup`.
+preview. The window calls `nessalk-settings-backend backups …`, which calls `nessalk-backup`.
 
 ## Limits
 

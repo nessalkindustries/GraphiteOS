@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Audit hardening checks: disk-size preflight before wipe, partition target rejection,
 # CLI hostname validation, DISK_MODIFIED error trap wording, secret CLI flag rejection,
-# graphite logs bundle + secret exclusion, graphite-installer dead-PID + secret cleanup,
+# nessalk logs bundle + secret exclusion, nessalk-installer dead-PID + secret cleanup,
 # rollback writability checks, and CI/doc hygiene.
 set -euo pipefail
 cd "$(dirname "$0")/.." || exit 1
@@ -9,9 +9,9 @@ ok=0 fails=0
 pass() { echo "ok   $1"; ok=$((ok + 1)); }
 fail() { echo "FAIL $1"; fails=$((fails + 1)); }
 
-I=graphite/bin/graphite-iso-install
-G=graphite/bin/graphite-installer
-CLI=graphite/bin/graphite
+I=nessalk/bin/nessalk-iso-install
+G=nessalk/bin/nessalk-installer
+CLI=nessalk/bin/nessalk
 T=$(mktemp -d); trap 'rm -rf "$T"' EXIT
 mkdir -p "$T/bin"
 
@@ -57,7 +57,7 @@ PATH=$T/bin:$PATH bash -c "$fns_part; check_disk_target /dev/loop0" && pass "che
 
 # 3. CLI hostname validation (B11)
 fns_host=$(sed -n '/^die() {/,/^}/p; /^validate_hostname() {/,/^}/p' "$I")
-bash -c "$fns_host; validate_hostname graphite && validate_hostname my-pc-01" && pass "validate_hostname accepts valid hostnames" || fail "valid hostname rejected"
+bash -c "$fns_host; validate_hostname nessalk && validate_hostname my-pc-01" && pass "validate_hostname accepts valid hostnames" || fail "valid hostname rejected"
 for badh in "-bad" "bad host" "bad.name" "$(printf 'a%.0s' {1..64})"; do
   if bash -c "$fns_host; validate_hostname \"\$1\"" _ "$badh" >/dev/null 2>&1; then
     fail "validate_hostname accepted invalid '$badh'"
@@ -70,7 +70,7 @@ fns_exit=$(sed -n '/^on_exit() {/,/^}/p' "$I")
 out0=$(bash -c "$fns_exit; release_disk() { :; }; STEP=3; DISK=/dev/vda; INSTALL_LOG=/tmp/x.log; DISK_MODIFIED=0; (exit 1); on_exit" 2>&1 || true)
 [[ $out0 == *"was not modified"* ]] && pass "on_exit says disk was not modified when DISK_MODIFIED=0" || fail "on_exit 0: $out0"
 out1=$(bash -c "$fns_exit; release_disk() { :; }; STEP=5; DISK=/dev/vda; INSTALL_LOG=/tmp/x.log; DISK_MODIFIED=1; (exit 1); on_exit" 2>&1 || true)
-[[ $out1 == *"was already modified"* && $out1 == *"graphite logs"* ]] && pass "on_exit warns disk was already modified when DISK_MODIFIED=1" || fail "on_exit 1: $out1"
+[[ $out1 == *"was already modified"* && $out1 == *"nessalk logs"* ]] && pass "on_exit warns disk was already modified when DISK_MODIFIED=1" || fail "on_exit 1: $out1"
 
 # 5. Reject --password and --luks-pass CLI flags (B5)
 out_pw=$(bash "$I" --password secret 2>&1) && rc=0 || rc=$?
@@ -78,27 +78,27 @@ out_pw=$(bash "$I" --password secret 2>&1) && rc=0 || rc=$?
 out_lk=$(bash "$I" --luks-pass secret 2>&1) && rc=0 || rc=$?
 [[ $rc -ne 0 && $out_lk == *"--luks-pass-file"* ]] && pass "--luks-pass flag rejected pointing to --luks-pass-file" || fail "--luks-pass: rc=$rc $out_lk"
 
-# 6. graphite logs diagnostic bundle & secret exclusion
-help_out=$(GRAPHITE_PATH=$PWD/graphite bash "$CLI" --help)
-[[ $help_out == *"logs [PATH]"* ]] && pass "graphite --help lists logs" || fail "help missing logs"
+# 6. nessalk logs diagnostic bundle & secret exclusion
+help_out=$(NESSALK_PATH=$PWD/nessalk bash "$CLI" --help)
+[[ $help_out == *"logs [PATH]"* ]] && pass "nessalk --help lists logs" || fail "help missing logs"
 printf '==> [1/12] ok\npassword=SUPERSECRET\nluks=TOPSECRET\n' > "$T/fake-install.log"
 mkdir -p "$T/logs-dir"
-bundle=$(GRAPHITE_PATH=$PWD/graphite GRAPHITE_INSTALL_LOG=$T/fake-install.log bash "$CLI" logs "$T/logs-dir")
-[[ -f $bundle && $bundle == "$T/logs-dir/graphite-logs-"*.tar.gz ]] && pass "graphite logs writes tarball into target directory" || fail "bundle path: $bundle"
-[[ $(stat -c %a "$bundle") == 600 ]] && pass "graphite logs tarball mode is 0600" || fail "bundle mode: $(stat -c %a "$bundle")"
+bundle=$(NESSALK_PATH=$PWD/nessalk NESSALK_INSTALL_LOG=$T/fake-install.log bash "$CLI" logs "$T/logs-dir")
+[[ -f $bundle && $bundle == "$T/logs-dir/nessalk-logs-"*.tar.gz ]] && pass "nessalk logs writes tarball into target directory" || fail "bundle path: $bundle"
+[[ $(stat -c %a "$bundle") == 600 ]] && pass "nessalk logs tarball mode is 0600" || fail "bundle mode: $(stat -c %a "$bundle")"
 tar_list=$(tar -tzf "$bundle")
-[[ $tar_list == *"system.txt"* && $tar_list == *"hardware.txt"* && $tar_list == *"install-log.txt"* ]] && pass "graphite logs tarball includes system, hardware, and install logs" || fail "tar list: $tar_list"
+[[ $tar_list == *"system.txt"* && $tar_list == *"hardware.txt"* && $tar_list == *"install-log.txt"* ]] && pass "nessalk logs tarball includes system, hardware, and install logs" || fail "tar list: $tar_list"
 mkdir -p "$T/unpacked"; tar -xzf "$bundle" -C "$T/unpacked"
 if grep -rqE 'SUPERSECRET|TOPSECRET' "$T/unpacked"; then
-  fail "graphite logs leaked secret lines"
+  fail "nessalk logs leaked secret lines"
 else
-  pass "graphite logs excludes password/luks secret lines"
+  pass "nessalk logs excludes password/luks secret lines"
 fi
 
-# 7. graphite-installer set -euo pipefail, dead-PID busy()/status, and clear_secrets (B3, B4)
-grep -q '^set -euo pipefail' "$G" && pass "graphite-installer uses set -euo pipefail" || fail "missing set -euo pipefail"
+# 7. nessalk-installer set -euo pipefail, dead-PID busy()/status, and clear_secrets (B3, B4)
+grep -q '^set -euo pipefail' "$G" && pass "nessalk-installer uses set -euo pipefail" || fail "missing set -euo pipefail"
 GD=$T/gi; mkdir -p "$GD"
-printf 'disk=/dev/nope\nuser=Root\npassword=SECRET1\nluks=SECRET2\n' | GRAPHITE_INSTALLER_DIR=$GD bash "$G" answers >/dev/null 2>&1 || true
+printf 'disk=/dev/nope\nuser=Root\npassword=SECRET1\nluks=SECRET2\n' | NESSALK_INSTALLER_DIR=$GD bash "$G" answers >/dev/null 2>&1 || true
 if grep -qE 'SECRET1|SECRET2' "$GD/answers" 2>/dev/null; then
   fail "failed answers left plaintext secrets in answers file"
 else
@@ -106,7 +106,7 @@ else
 fi
 printf 'disk=/dev/sda\nuser=tester\npassword=SECRET3\nluks=12345678\n' > "$GD/answers"
 printf 'SECRET3' > "$GD/pw"; printf '12345678' > "$GD/luks"
-GRAPHITE_INSTALLER_DIR=$GD bash "$G" clear-secrets
+NESSALK_INSTALLER_DIR=$GD bash "$G" clear-secrets
 if grep -qE 'SECRET3|12345678' "$GD/answers" 2>/dev/null || [[ -e $GD/pw || -e $GD/luks ]]; then
   fail "clear-secrets left secrets behind"
 else
@@ -114,32 +114,32 @@ else
 fi
 echo "999999" > "$GD/pid"
 echo "==> [4/12] Base system" > "$GD/install.log"
-st_dead=$(GRAPHITE_INSTALLER_DIR=$GD bash "$G" status | sed -n "1p")
-[[ $st_dead == state=failed ]] && pass "graphite-installer status reports state=failed for dead background PID" || fail "dead PID status: $st_dead"
+st_dead=$(NESSALK_INSTALLER_DIR=$GD bash "$G" status | sed -n "1p")
+[[ $st_dead == state=failed ]] && pass "nessalk-installer status reports state=failed for dead background PID" || fail "dead PID status: $st_dead"
 sleep 30 &
 spid=$!; trap 'kill "$spid" 2>/dev/null || true; rm -rf "$T"' EXIT
 echo "$spid" > "$GD/pid"
-st_live=$(GRAPHITE_INSTALLER_DIR=$GD bash "$G" status | sed -n "1p")
-[[ $st_live == state=running ]] && pass "graphite-installer status reports state=running for live PID" || fail "live PID status: $st_live"
+st_live=$(NESSALK_INSTALLER_DIR=$GD bash "$G" status | sed -n "1p")
+[[ $st_live == state=running ]] && pass "nessalk-installer status reports state=running for live PID" || fail "live PID status: $st_live"
 kill "$spid" 2>/dev/null || true
 
 # 8. Rollback writable root (B2)
-grep -q 'btrfs property set -ts "$top/@" ro false' "$CLI" && pass "graphite rollback ensures rolled-back @ is writable (ro=false)" || fail "rollback missing ro=false"
-grep -q 'btrfs property get / ro' tests/selftest.sh && grep -q 'graphite-rollback-write-test' tests/selftest.sh && pass "selftest.sh verifies ro=false and real root write after rollback" || fail "selftest missing rollback write test"
+grep -q 'btrfs property set -ts "$top/@" ro false' "$CLI" && pass "nessalk rollback ensures rolled-back @ is writable (ro=false)" || fail "rollback missing ro=false"
+grep -q 'btrfs property get / ro' tests/selftest.sh && grep -q 'nessalk-rollback-write-test' tests/selftest.sh && pass "selftest.sh verifies ro=false and real root write after rollback" || fail "selftest missing rollback write test"
 
 # 9. CI/URL/template hygiene (B6..B10)
-if grep -rn 'github\.com/Skeleten80/GraphiteOS' profiledef.sh airootfs/etc/os-release graphite/system/graphite-release graphite/pkgs/*/PKGBUILD 2>/dev/null; then
+if grep -rn 'github\.com/Skeleten80/NessalkOS' profiledef.sh airootfs/etc/os-release nessalk/system/nessalk-release nessalk/pkgs/*/PKGBUILD 2>/dev/null; then
   fail "stale Skeleten80 URL remains"
 else
-  pass "all Skeleten80 repo URLs updated to nessalkindustries/GraphiteOS"
+  pass "all Skeleten80 repo URLs updated to nessalkindustries/NessalkOS"
 fi
-bsnap=$(sed -n 's/^GRAPHITE_SNAPSHOT=${GRAPHITE_SNAPSHOT-\([^}]*\)}/\1/p' build.sh)
+bsnap=$(sed -n 's/^NESSALK_SNAPSHOT=${NESSALK_SNAPSHOT-\([^}]*\)}/\1/p' build.sh)
 wsnap=$(sed -n 's/^[[:space:]]*default: "\([0-9/]*\)"/\1/p' .github/workflows/build-iso.yml | head -1)
 [[ -n $bsnap && $bsnap == "$wsnap" ]] && pass "CI workflow snapshot ($wsnap) matches build.sh ($bsnap)" || fail "snapshot mismatch: build.sh=$bsnap wf=$wsnap"
-bimg=$(sed -n 's/^GRAPHITE_IMAGE=${GRAPHITE_IMAGE:-\([^}]*\)}/\1/p' build.sh)
-rimg=$(sed -n 's/^GRAPHITE_IMAGE=${GRAPHITE_IMAGE:-\([^}]*\)}/\1/p' tools/build-repo.sh)
+bimg=$(sed -n 's/^NESSALK_IMAGE=${NESSALK_IMAGE:-\([^}]*\)}/\1/p' build.sh)
+rimg=$(sed -n 's/^NESSALK_IMAGE=${NESSALK_IMAGE:-\([^}]*\)}/\1/p' tools/build-repo.sh)
 [[ -n $bimg && $bimg == "$rimg" ]] && pass "tools/build-repo.sh container digest matches build.sh" || fail "digest mismatch: build.sh=$bimg build-repo=$rimg"
-[[ -f .github/ISSUE_TEMPLATE/bug-report.yml ]] && grep -q 'graphite logs' .github/ISSUE_TEMPLATE/bug-report.yml && pass "bug-report.yml template exists and references graphite logs" || fail "bug-report.yml missing"
+[[ -f .github/ISSUE_TEMPLATE/bug-report.yml ]] && grep -q 'nessalk logs' .github/ISSUE_TEMPLATE/bug-report.yml && pass "bug-report.yml template exists and references nessalk logs" || fail "bug-report.yml missing"
 
 echo "audit-hardening-check ok=$ok fails=$fails"
 exit $((fails > 0))

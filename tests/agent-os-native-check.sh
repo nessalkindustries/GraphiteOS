@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # shellcheck disable=SC2034  # Q, LOG and rc are used inside the quoted check expressions
-# Milestone 4: OS-native graphite-agent. Snapshot-backed safe system actions (run-safe: preview,
-# approval gate, audit log, honest missing-snapper fallback, helper guards), graphite diagnose /
-# graphite-agent diagnose (fixture scenarios + JSON schema), and the Quickshell agent panel's
+# Milestone 4: OS-native nessalk-agent. Snapshot-backed safe system actions (run-safe: preview,
+# approval gate, audit log, honest missing-snapper fallback, helper guards), nessalk diagnose /
+# nessalk-agent diagnose (fixture scenarios + JSON schema), and the Quickshell agent panel's
 # OS Health & Quick Actions additions. No root, no real snapshots, no real system changes.
 # shellcheck disable=SC2015,SC2016
 set -uo pipefail
@@ -11,11 +11,11 @@ pass=0; fails=0
 ok()  { echo "ok   $1"; pass=$((pass+1)); }
 bad() { echo "FAIL $1"; fails=$((fails+1)); }
 check() { if eval "$2"; then ok "$1"; else bad "$1"; fi; }
-A=$PWD/graphite/agent/graphite-agent
-H=$PWD/graphite/agent/graphite-agent-helper
-Q=graphite/agent/quickshell/shell.qml
+A=$PWD/nessalk/agent/nessalk-agent
+H=$PWD/nessalk/agent/nessalk-agent-helper
+Q=nessalk/agent/quickshell/shell.qml
 T=$(mktemp -d); trap 'rm -rf "$T"' EXIT
-export GRAPHITE_AGENT_DATA=$T/data GRAPHITE_AGENT_STATE=$T/state GRAPHITE_AGENT_SOCK=$T/run/agent.sock
+export NESSALK_AGENT_DATA=$T/data NESSALK_AGENT_STATE=$T/state NESSALK_AGENT_SOCK=$T/run/agent.sock
 export HOME=$T/home; mkdir -p "$HOME"
 ga() { python3 "$A" "$@"; }
 LOG=$T/state/actions.jsonl
@@ -46,7 +46,7 @@ ga run-safe power-profile turbo --dry-run >"$T/o" 2>&1; rc=$?; check "bad power 
 ga run-safe power-setup extra --dry-run >"$T/o" 2>&1; rc=$?; check "extra argument refused" '[[ $rc == 2 ]]'
 ga run-safe install-app 'a b' --dry-run >"$T/o" 2>&1; rc=$?; check "bad package name refused" '[[ $rc == 2 ]]'
 ga run-safe install-app linux --dry-run >"$T/o" 2>&1; rc=$?; check "protected package refused" '[[ $rc == 2 ]] && grep -q "part of the system" "$T/o"'
-ga run-safe install-app graphite-config --dry-run >"$T/o" 2>&1; rc=$?; check "protected graphite package refused" '[[ $rc == 2 ]]'
+ga run-safe install-app nessalk-config --dry-run >"$T/o" 2>&1; rc=$?; check "protected nessalk package refused" '[[ $rc == 2 ]]'
 ga run-safe --dry-run --yes power-setup >"$T/o" 2>&1; rc=$?; check "--dry-run with --yes refused" '[[ $rc == 2 ]]'
 ga run-safe --json nonsense >"$T/o" 2>&1; check "--json error is JSON" 'python3 -c "import json,sys; d=json.load(open(sys.argv[1])); assert d[\"ok\"] is False" "$T/o"'
 check "refused requests never call the helper" '[[ ! -s $FAKE_CALLS ]]'
@@ -66,7 +66,7 @@ import json,sys; d=json.load(open(sys.argv[1]))
 assert d[\"command\"].endswith(\"safe-service restart <action> cups.service\"), d[\"command\"]
 assert d[\"risk\"] == \"medium\" and d[\"needs_approval\"] is True
 assert set(d[\"snapshot\"]) >= {\"will_create\", \"label\", \"detail\"}
-assert d[\"snapshot\"][\"label\"].startswith(\"graphite-agent: \")" "$T/o"'
+assert d[\"snapshot\"][\"label\"].startswith(\"nessalk-agent: \")" "$T/o"'
 check "bare unit name gets .service" 'grep -q "cups.service" "$T/o"'
 
 echo "== run-safe: approval gate"
@@ -78,13 +78,13 @@ ga run-safe deny s1 >"$T/o" 2>&1; rc=$?; check "deny works and runs nothing" '[[
 ga run-safe approve s1 >"$T/o" 2>&1; rc=$?; check "approving a denied action is refused" '[[ $rc == 1 ]] && [[ ! -s $FAKE_CALLS ]]'
 ga run-safe approve s99 >"$T/o" 2>&1; rc=$?; check "approving an unknown id is refused" '[[ $rc == 1 ]]'
 ga run-safe power-setup >/dev/null 2>&1   # s2
-GRAPHITE_AGENT_PKEXEC=$T/fake/pkexec FAKE_MODE=ok ga run-safe approve s2 --json >"$T/o" 2>&1; rc=$?
+NESSALK_AGENT_PKEXEC=$T/fake/pkexec FAKE_MODE=ok ga run-safe approve s2 --json >"$T/o" 2>&1; rc=$?
 check "approve runs the action through the privileged helper" '[[ $rc == 0 ]] && grep -q "safe-power-setup 2" "$FAKE_CALLS"'
 check "approve result records snapshot #57 and the rollback command" 'python3 -c "
-import json,sys; d=json.load(open(sys.argv[1])); assert d[\"state\"]==\"done\" and d[\"snapshot\"]==57 and d[\"rollback\"]==\"sudo graphite rollback 57\", d" "$T/o"'
+import json,sys; d=json.load(open(sys.argv[1])); assert d[\"state\"]==\"done\" and d[\"snapshot\"]==57 and d[\"rollback\"]==\"sudo nessalk rollback 57\", d" "$T/o"'
 ga run-safe approve s2 >"$T/o" 2>&1; rc=$?; check "approving twice is refused (no replay)" '[[ $rc == 1 ]] && [[ $(wc -l < "$FAKE_CALLS") == 1 ]]'
 : > "$FAKE_CALLS"
-GRAPHITE_AGENT_PKEXEC=$T/fake/pkexec FAKE_MODE=ok ga run-safe --yes service-restart cups --json >"$T/o" 2>&1; rc=$?
+NESSALK_AGENT_PKEXEC=$T/fake/pkexec FAKE_MODE=ok ga run-safe --yes service-restart cups --json >"$T/o" 2>&1; rc=$?
 check "--yes runs explicitly approved action" '[[ $rc == 0 ]] && grep -q "safe-service restart .* cups.service" "$FAKE_CALLS"'
 check "audit log: 0600 file" '[[ $(stat -c %a "$LOG") == 600 ]]'
 check "audit log: JSON lines with time, action, command, snapshot id, rollback" 'python3 -c "
@@ -92,17 +92,17 @@ import json,sys
 rows=[json.loads(l) for l in open(sys.argv[1])]
 r=rows[-1]
 assert r[\"action\"]==\"service-restart\" and r[\"args\"]==[\"cups.service\"] and r[\"snapshot\"]==57
-assert r[\"snapshot_status\"]==\"created\" and r[\"rollback\"]==\"sudo graphite rollback 57\" and r[\"time\"] and r[\"command\"]
+assert r[\"snapshot_status\"]==\"created\" and r[\"rollback\"]==\"sudo nessalk rollback 57\" and r[\"time\"] and r[\"command\"]
 assert any(x[\"state\"]==\"denied\" for x in rows)
 " "$LOG"'
 : > "$FAKE_CALLS"
-GRAPHITE_AGENT_PKEXEC=$T/fake/pkexec FAKE_MODE=nosnapper ga run-safe --yes service-enable cups --json >"$T/o" 2>&1; rc=$?
+NESSALK_AGENT_PKEXEC=$T/fake/pkexec FAKE_MODE=nosnapper ga run-safe --yes service-enable cups --json >"$T/o" 2>&1; rc=$?
 check "snapper missing: action fails (exit 1)" '[[ $rc == 1 ]]'
 check "snapper missing: recorded as unavailable, no fake snapshot id" 'python3 -c "
 import json,sys; d=json.load(open(sys.argv[1]))
 assert d[\"snapshot\"] is None and d[\"snapshot_status\"]==\"unavailable\" and \"snapper is not installed\" in d[\"snapshot_detail\"], d
 assert d[\"rollback\"] is None and d[\"state\"]==\"failed\"" "$T/o"'
-GRAPHITE_AGENT_PKEXEC=$T/fake/pkexec FAKE_MODE=dismiss ga run-safe --yes power-setup --json >"$T/o" 2>&1; rc=$?
+NESSALK_AGENT_PKEXEC=$T/fake/pkexec FAKE_MODE=dismiss ga run-safe --yes power-setup --json >"$T/o" 2>&1; rc=$?
 check "password dialog dismissed: refused, nothing changed" '[[ $rc == 1 ]] && grep -q "not authorised" "$T/o"'
 ga run-safe actions --json >"$T/o"; check "actions --json lists recent snapshot actions" 'python3 -c "
 import json,sys; d=json.load(open(sys.argv[1])); assert isinstance(d[\"recent\"], list) and isinstance(d[\"pending\"], list)
@@ -111,21 +111,21 @@ ga run-safe actions >"$T/o"; check "actions text lists snapshot numbers" 'grep -
 ga safe-actions --json >"$T/o"; check "safe-actions alias works" 'python3 -c "import json,sys; json.load(open(sys.argv[1]))" "$T/o"'
 
 mkdir -p "$T/bin"
-cat > "$T/bin/graphite-power" <<'EOF'
+cat > "$T/bin/nessalk-power" <<'EOF'
 #!/bin/bash
 f="$T_PROF"
 case "${1:-}" in profile) if [[ -n ${2:-} ]]; then echo "$2" > "$f"; else cat "$f" 2>/dev/null || echo balanced; fi;; esac
 EOF
-chmod +x "$T/bin/graphite-power"; export T_PROF=$T/prof
+chmod +x "$T/bin/nessalk-power"; export T_PROF=$T/prof
 : > "$FAKE_CALLS"
-GRAPHITE_AGENT_PKEXEC=$T/fake/pkexec FAKE_MODE=ok PATH="$T/bin:$PWD/graphite/bin:$PATH" ga run-safe --dry-run power-profile performance >"$T/o" 2>&1
-check "power-profile preview shows graphite power profile performance" 'grep -q "command: *graphite power profile performance" "$T/o" && [[ ! -s $FAKE_CALLS ]]'
-GRAPHITE_AGENT_PKEXEC=$T/fake/pkexec FAKE_MODE=ok PATH="$T/bin:$PWD/graphite/bin:$PATH" ga run-safe --yes power-profile performance --json >"$T/o" 2>&1; rc=$?
+NESSALK_AGENT_PKEXEC=$T/fake/pkexec FAKE_MODE=ok PATH="$T/bin:$PWD/nessalk/bin:$PATH" ga run-safe --dry-run power-profile performance >"$T/o" 2>&1
+check "power-profile preview shows nessalk power profile performance" 'grep -q "command: *nessalk power profile performance" "$T/o" && [[ ! -s $FAKE_CALLS ]]'
+NESSALK_AGENT_PKEXEC=$T/fake/pkexec FAKE_MODE=ok PATH="$T/bin:$PWD/nessalk/bin:$PATH" ga run-safe --yes power-profile performance --json >"$T/o" 2>&1; rc=$?
 check "power-profile --yes: snapshot first (safe-snapshot), then profile changed" '[[ $rc == 0 ]] && grep -q "safe-snapshot .* power profile performance" "$FAKE_CALLS" && [[ $(cat "$T/prof") == performance ]]'
-GRAPHITE_AGENT_PKEXEC=$T/fake/pkexec FAKE_MODE=ok PATH="$T/bin:$PWD/graphite/bin:$PATH" ga run-safe --dry-run power-profile performance >"$T/o" 2>&1; rc=$?
+NESSALK_AGENT_PKEXEC=$T/fake/pkexec FAKE_MODE=ok PATH="$T/bin:$PWD/nessalk/bin:$PATH" ga run-safe --dry-run power-profile performance >"$T/o" 2>&1; rc=$?
 check "power-profile already set: refused as a no-op" '[[ $rc == 2 ]] && grep -q "already performance" "$T/o"'
 : > "$FAKE_CALLS"; echo balanced > "$T/prof"
-GRAPHITE_AGENT_PKEXEC=$T/fake/pkexec FAKE_MODE=nosnapper PATH="$T/bin:$PWD/graphite/bin:$PATH" ga run-safe --yes power-profile performance --json >"$T/o" 2>&1
+NESSALK_AGENT_PKEXEC=$T/fake/pkexec FAKE_MODE=nosnapper PATH="$T/bin:$PWD/nessalk/bin:$PATH" ga run-safe --yes power-profile performance --json >"$T/o" 2>&1
 check "power-profile: snapshot failure -> profile unchanged" '[[ $(cat "$T/prof") == balanced ]]'
 
 echo "== helper: safe operations (stubbed root calls)"
@@ -159,7 +159,7 @@ def call(*a):
     return res, code
 r, c = call("safe-service", "restart", "3", "cups.service")
 check("helper: safe-service restart: snapshot first, then systemctl restart, returns snapshot", r.get("ok") and r.get("snapshot") == 9 and ["systemctl", "restart", "--", "cups.service"] in calls and calls.index(["SNAPSHOT", SNAPS[0]]) < calls.index(["systemctl", "restart", "--", "cups.service"]), (r, calls))
-check("helper: snapshot label is 'graphite-agent: ...'", SNAPS and SNAPS[0].startswith("graphite-agent: restart service cups.service"), SNAPS)
+check("helper: snapshot label is 'nessalk-agent: ...'", SNAPS and SNAPS[0].startswith("nessalk-agent: restart service cups.service"), SNAPS)
 for bad_args in (("safe-service", "restart", "3", "x;y.service"), ("safe-service", "restart", "3", "../a.service"),
                  ("safe-service", "stop", "3", "cups.service"), ("safe-service", "restart", "a", "cups.service"),
                  ("safe-service", "disable", "3", "dbus.service"), ("safe-service", "restart", "3", "systemd-logind.service")):
@@ -173,7 +173,7 @@ r, c = call("safe-service", "restart", "3", "cups.service")
 check("helper: restart that leaves the service inactive is reported failed (snapshot noted)", not r.get("ok") and r.get("snapshot") == 9, r)
 STATE["active"] = "active"
 r, c = call("safe-snapshot", "4", "power profile performance")
-check("helper: safe-snapshot takes a labelled snapshot only", r.get("ok") and r.get("snapshot") == 9 and SNAPS == ["graphite-agent: power profile performance (action s4)"], (r, SNAPS))
+check("helper: safe-snapshot takes a labelled snapshot only", r.get("ok") and r.get("snapshot") == 9 and SNAPS == ["nessalk-agent: power profile performance (action s4)"], (r, SNAPS))
 r, c = call("safe-snapshot", "4", ";;;")
 check("helper: safe-snapshot refuses an empty description", not r.get("ok") and not SNAPS, r)
 r, c = call("safe-power-setup", "x")
@@ -197,7 +197,7 @@ healthy() {
   printf 'PipeWire\nAudio\n ├─ Sinks:\n │  *   48. Built-in Audio\n │\n ├─ Sources:\n' > "$F/audio"
   printf 'Filesystem      Size  Used Avail Use%% Mounted on\n/dev/vda2       100G   40G   60G  40%% /\n' > "$F/df"
 }
-dg() { GRAPHITE_DIAGNOSE_FIXTURES=$F python3 "$A" diagnose "$@"; }
+dg() { NESSALK_DIAGNOSE_FIXTURES=$F python3 "$A" diagnose "$@"; }
 healthy; dg >"$T/o" 2>&1; rc=$?
 check "healthy fixture: System Healthy" '[[ $rc == 0 ]] && grep -q "System Healthy" "$T/o" && ! grep -qE "^ +(WARN|FAIL)" "$T/o"'
 dg --json >"$T/o"; check "healthy fixture JSON: severity ok, healthy, no issues" 'python3 -c "
@@ -222,11 +222,11 @@ dg >"$T/o"; check "failed unit shown in text output with fix" 'grep -q "WARN  Fa
 healthy; printf 'boot:            installed root (subvolume @)\nroot writable:   yes\nlast update:     failed (boot attempts since: 1), finished 2026-12-20\nundo snapshot:   #42\nfailure reason:  sshd.service is not active\nhealth now:      problems:\n' > "$F/boot-status"
 dg --json >"$T/o"; check "unhealthy boot-status: critical, rollback to the undo snapshot" 'python3 -c "
 import json,sys; d=json.load(open(sys.argv[1])); c=[x for x in d[\"checks\"] if x[\"id\"]==\"boot\"][0]
-assert c[\"severity\"]==\"critical\" and \"sudo graphite rollback 42\" in c[\"remediation\"] and d[\"severity\"]==\"critical\"" "$T/o"'
+assert c[\"severity\"]==\"critical\" and \"sudo nessalk rollback 42\" in c[\"remediation\"] and d[\"severity\"]==\"critical\"" "$T/o"'
 healthy; printf 'boot:            snapshot #33 (booted from the GRUB snapshot menu)\nroot writable:   yes\nlast update:     verified\nhealth now:      problems:\n' > "$F/boot-status"
 dg --json >"$T/o"; check "booted into a GRUB snapshot: critical, make it permanent with rollback 33" 'python3 -c "
 import json,sys; d=json.load(open(sys.argv[1])); c=[x for x in d[\"checks\"] if x[\"id\"]==\"boot\"][0]
-assert c[\"severity\"]==\"critical\" and \"sudo graphite rollback 33\" in c[\"remediation\"]" "$T/o"'
+assert c[\"severity\"]==\"critical\" and \"sudo nessalk rollback 33\" in c[\"remediation\"]" "$T/o"'
 healthy; printf 'Filesystem      Size  Used Avail Use%% Mounted on\n/dev/vda2       100G   90G   10G  90%% /\n' > "$F/df"
 dg --json >"$T/o"; check "low disk (90%): warn with cleanup suggestions" 'python3 -c "
 import json,sys; d=json.load(open(sys.argv[1])); c=[x for x in d[\"checks\"] if x[\"id\"]==\"disk\"][0]
@@ -234,14 +234,14 @@ assert c[\"severity\"]==\"warn\" and any(\"pacman -Sc\" in r for r in c[\"remedi
 printf 'Filesystem      Size  Used Avail Use%% Mounted on\n/dev/vda2       100G   97G    3G  97%% /\n' > "$F/df"
 dg --json >"$T/o"; check "disk 97%: critical" 'python3 -c "
 import json,sys; d=json.load(open(sys.argv[1])); c=[x for x in d[\"checks\"] if x[\"id\"]==\"disk\"][0]; assert c[\"severity\"]==\"critical\"" "$T/o"'
-healthy; printf 'profile:     balanced\nmachine:     laptop\nbattery:     BAT0 80%% (Discharging)\ngpu:         NVIDIA (Turing or newer)\nnvidia drv:  installed\nnvidia conf: /etc/modprobe.d/90-graphite-nvidia.conf\nnvidia-suspend: disabled\nnvidia-resume: enabled\nnvidia-hibernate: enabled\nlid:         close -> suspend\n' > "$F/power"
-dg --json >"$T/o"; check "NVIDIA suspend service missing: warn, sudo graphite power setup" 'python3 -c "
+healthy; printf 'profile:     balanced\nmachine:     laptop\nbattery:     BAT0 80%% (Discharging)\ngpu:         NVIDIA (Turing or newer)\nnvidia drv:  installed\nnvidia conf: /etc/modprobe.d/90-nessalk-nvidia.conf\nnvidia-suspend: disabled\nnvidia-resume: enabled\nnvidia-hibernate: enabled\nlid:         close -> suspend\n' > "$F/power"
+dg --json >"$T/o"; check "NVIDIA suspend service missing: warn, sudo nessalk power setup" 'python3 -c "
 import json,sys; d=json.load(open(sys.argv[1])); c=[x for x in d[\"checks\"] if x[\"id\"]==\"power\"][0]
-assert c[\"severity\"]==\"warn\" and \"nvidia-suspend\" in c[\"explanation\"] and \"sudo graphite power setup\" in c[\"remediation\"], c" "$T/o"'
-healthy; printf 'profile:     balanced\nmachine:     desktop\ngpu:         hybrid (Intel/AMD + NVIDIA)\nnvidia drv:  installed\nnvidia conf: not applied (sudo graphite power setup)\nnvidia-suspend: enabled\nnvidia-resume: enabled\nnvidia-hibernate: enabled\n' > "$F/power"
-dg --json >"$T/o"; check "NVIDIA config not applied: warn, sudo graphite power setup" 'python3 -c "
+assert c[\"severity\"]==\"warn\" and \"nvidia-suspend\" in c[\"explanation\"] and \"sudo nessalk power setup\" in c[\"remediation\"], c" "$T/o"'
+healthy; printf 'profile:     balanced\nmachine:     desktop\ngpu:         hybrid (Intel/AMD + NVIDIA)\nnvidia drv:  installed\nnvidia conf: not applied (sudo nessalk power setup)\nnvidia-suspend: enabled\nnvidia-resume: enabled\nnvidia-hibernate: enabled\n' > "$F/power"
+dg --json >"$T/o"; check "NVIDIA config not applied: warn, sudo nessalk power setup" 'python3 -c "
 import json,sys; d=json.load(open(sys.argv[1])); c=[x for x in d[\"checks\"] if x[\"id\"]==\"power\"][0]
-assert c[\"severity\"]==\"warn\" and \"sudo graphite power setup\" in c[\"remediation\"]" "$T/o"'
+assert c[\"severity\"]==\"warn\" and \"sudo nessalk power setup\" in c[\"remediation\"]" "$T/o"'
 healthy; printf '[ 1.0] nvme nvme0: I/O error, dev nvme0n1\n' > "$F/dmesg"
 dg --json >"$T/o"; check "kernel hardware error: warn" 'python3 -c "
 import json,sys; d=json.load(open(sys.argv[1])); c=[x for x in d[\"checks\"] if x[\"id\"]==\"kernel\"][0]; assert c[\"severity\"]==\"warn\"" "$T/o"'
@@ -261,35 +261,35 @@ dg --json >"$T/o"; check "unreadable journal: unavailable, not a problem" 'pytho
 import json,sys; d=json.load(open(sys.argv[1])); c=[x for x in d[\"checks\"] if x[\"id\"]==\"journal\"][0]; assert c[\"severity\"]==\"unavailable\" and d[\"healthy\"]" "$T/o"'
 healthy; rm "$F/boot-status"; touch "$F/boot-status.missing"
 # real run (no fixtures) on this machine: valid JSON, exit 0
-GRAPHITE_PATH=$PWD/graphite PATH=$PWD/graphite/bin:$PWD/graphite/agent:$PATH graphite diagnose --json >"$T/o" 2>&1; rc=$?
-check "graphite diagnose --json (real machine) returns valid JSON" '[[ $rc == 0 ]] && python3 -c "import json,sys; d=json.load(open(sys.argv[1])); assert d[\"ok\"]" "$T/o"'
-PATH=$PWD/graphite/agent:$PATH graphite-agent diagnose >"$T/o" 2>&1; rc=$?
-check "graphite-agent diagnose (real machine) prints the report" '[[ $rc == 0 ]] && grep -q "Graphite diagnostics:" "$T/o"'
-check "graphite help lists diagnose" 'grep -q "diagnose \[--json\]" graphite/bin/graphite'
-check "graphite-agent help lists run-safe and diagnose" 'python3 "$A" --help 2>&1 | grep -q "run-safe" && python3 "$A" --help 2>&1 | grep -q "diagnose"'
+NESSALK_PATH=$PWD/nessalk PATH=$PWD/nessalk/bin:$PWD/nessalk/agent:$PATH nessalk diagnose --json >"$T/o" 2>&1; rc=$?
+check "nessalk diagnose --json (real machine) returns valid JSON" '[[ $rc == 0 ]] && python3 -c "import json,sys; d=json.load(open(sys.argv[1])); assert d[\"ok\"]" "$T/o"'
+PATH=$PWD/nessalk/agent:$PATH nessalk-agent diagnose >"$T/o" 2>&1; rc=$?
+check "nessalk-agent diagnose (real machine) prints the report" '[[ $rc == 0 ]] && grep -q "Nessalk diagnostics:" "$T/o"'
+check "nessalk help lists diagnose" 'grep -q "diagnose \[--json\]" nessalk/bin/nessalk'
+check "nessalk-agent help lists run-safe and diagnose" 'python3 "$A" --help 2>&1 | grep -q "run-safe" && python3 "$A" --help 2>&1 | grep -q "diagnose"'
 
 echo "== Quickshell agent panel"
 check "QML braces/brackets/parens balanced" 'python3 -c "
 s=open(\"$Q\").read()
 for a,b in ((\"{\",\"}\"),(\"(\",\")\"),(\"[\",\"]\")): assert s.count(a)==s.count(b), a"'
 check "QML imports unchanged (Quickshell, Quickshell.Io, QtQuick, Layouts)" 'grep -q "^import Quickshell$" "$Q" && grep -q "^import Quickshell.Io$" "$Q" && grep -q "^import QtQuick$" "$Q" && grep -q "^import QtQuick.Layouts$" "$Q"'
-check "Design 3 logo light/dark switching preserved" 'grep -q "graphiteos-light.svg" "$Q" && grep -q "Colors.background.hslLightness > 0.5" "$Q"'
+check "Design 3 logo light/dark switching preserved" 'grep -q "nessalkos-light.svg" "$Q" && grep -q "Colors.background.hslLightness > 0.5" "$Q"'
 check "IPC target agent and hooks preserved" 'grep -q "target: \"agent\"" "$Q" && grep -q "function quit()" "$Q" && grep -q "function tab(t: string)" "$Q"'
 check "existing Approve/Deny proposal cards preserved" 'grep -q "root.decide(\"approve\", modelData.id)" "$Q" && grep -q "root.decide(\"deny\", modelData.id)" "$Q"'
-check "health badge + Run Diagnostics wired to graphite diagnose --json" 'grep -q "\[\"graphite\", \"diagnose\", \"--json\"\]" "$Q" && grep -q "Run Diagnostics" "$Q" && grep -q "System Healthy" "$Q"'
+check "health badge + Run Diagnostics wired to nessalk diagnose --json" 'grep -q "\[\"nessalk\", \"diagnose\", \"--json\"\]" "$Q" && grep -q "Run Diagnostics" "$Q" && grep -q "System Healthy" "$Q"'
 check "issues offer Copy fix and Ask agent" 'grep -q "Copy fix" "$Q" && grep -q "Ask agent" "$Q"'
-check "recent snapshot actions view with snapshot id" 'grep -q "Recent snapshot actions" "$Q" && grep -q "snapshot #" "$Q" && grep -q "\[\"graphite-agent\", \"run-safe\", \"actions\", \"--json\"\]" "$Q"'
-check "rollback is confirmation-gated and uses pkexec graphite rollback N" 'grep -q "Confirm rollback to #" "$Q" && grep -q "\[\"pkexec\", \"graphite\", \"rollback\", String(n)\]" "$Q" && grep -q "root.confirmRollback === modelData.id ? root.rollback" "$Q"'
+check "recent snapshot actions view with snapshot id" 'grep -q "Recent snapshot actions" "$Q" && grep -q "snapshot #" "$Q" && grep -q "\[\"nessalk-agent\", \"run-safe\", \"actions\", \"--json\"\]" "$Q"'
+check "rollback is confirmation-gated and uses pkexec nessalk rollback N" 'grep -q "Confirm rollback to #" "$Q" && grep -q "\[\"pkexec\", \"nessalk\", \"rollback\", String(n)\]" "$Q" && grep -q "root.confirmRollback === modelData.id ? root.rollback" "$Q"'
 check "preview card for pending safe actions with snapshot badge, Approve / Cancel" 'grep -q "Snapshot-backed system action" "$Q" && grep -q "Snapshot protected" "$Q" && grep -q "root.safeDecide(\"approve\", modelData.id)" "$Q" && grep -q "root.safeDecide(\"deny\", modelData.id)" "$Q"'
 check "rollback snapshot number validated as digits" 'grep -qF "test(String(n)" "$Q" && grep -qF "rbP.command" "$Q"'
-! grep -rnE 'pkill -x qs|pgrep -x qs' graphite/agent >/dev/null && ok "no pkill/pgrep -x qs" || bad "bare qs kill"
+! grep -rnE 'pkill -x qs|pgrep -x qs' nessalk/agent >/dev/null && ok "no pkill/pgrep -x qs" || bad "bare qs kill"
 check "model tools: 10 read-only (incl. diagnose_system) + 3 Stage 3 proposals + propose_safe_action (proposal only)" 'python3 -c "
 import importlib.machinery, importlib.util
 l=importlib.machinery.SourceFileLoader(\"ga\", \"$A\"); s=importlib.util.spec_from_loader(\"ga\", l); m=importlib.util.module_from_spec(s); l.exec_module(m)
 assert len(m.TOOLS)==10 and \"diagnose_system\" in m.TOOLS and sorted(m.ACTIONS)==[\"change_setting\",\"install_app\",\"remove_app\"] and sorted(m.SAFE_PROPOSALS)==[\"propose_safe_action\"] and len(m.SCHEMAS)==14"' 
-check "graphite-agent pkgrel >= 5" '[[ $(sed -n "s/^pkgrel=//p" graphite/pkgs/graphite-agent/PKGBUILD) -ge 5 ]]'
-check "graphite-config pkgrel >= 40" '[[ $(sed -n "s/^pkgrel=//p" graphite/pkgs/graphite-config/PKGBUILD) -ge 40 ]]'
-check "docs cover diagnose and run-safe" 'grep -q "graphite diagnose" docs/agent.md && grep -q "run-safe" docs/agent.md'
+check "nessalk-agent pkgrel >= 5" '[[ $(sed -n "s/^pkgrel=//p" nessalk/pkgs/nessalk-agent/PKGBUILD) -ge 5 ]]'
+check "nessalk-config pkgrel >= 40" '[[ $(sed -n "s/^pkgrel=//p" nessalk/pkgs/nessalk-config/PKGBUILD) -ge 40 ]]'
+check "docs cover diagnose and run-safe" 'grep -q "nessalk diagnose" docs/agent.md && grep -q "run-safe" docs/agent.md'
 
 
 echo "== natural-language OS control: diagnose_system + propose_safe_action (model tools)"
@@ -308,7 +308,7 @@ case "$op" in
 esac
 exit 1
 EOF
-cat > "$NL/bin/graphite-power" <<'EOF'
+cat > "$NL/bin/nessalk-power" <<'EOF'
 #!/bin/bash
 case "$1" in profile) if [[ -n $2 ]]; then echo "$2" > "$T_PROF"; else cat "$T_PROF" 2>/dev/null || echo balanced; fi;; esac
 EOF
@@ -322,16 +322,16 @@ exit 0
 EOF
 chmod +x "$NL/bin/"*
 : > "$NL/trip"
-NLPATH="$NL/bin:$T/bin:$PWD/graphite/bin:$PATH"
-nlga() { env GRAPHITE_AGENT_STATE="$NL/state" HOME="$NL/home" GRAPHITE_AGENT_DATA="$NL/data" PATH="$NLPATH" GRAPHITE_DIAGNOSE_FIXTURES="$F" "$@"; }
+NLPATH="$NL/bin:$T/bin:$PWD/nessalk/bin:$PATH"
+nlga() { env NESSALK_AGENT_STATE="$NL/state" HOME="$NL/home" NESSALK_AGENT_DATA="$NL/data" PATH="$NLPATH" NESSALK_DIAGNOSE_FIXTURES="$F" "$@"; }
 healthy
 python3 - "$A" "$NL" <<'PY' || fails=$((fails+1))
 import importlib.machinery, importlib.util, json, os, sys, time
 nl = sys.argv[2]
-os.environ["GRAPHITE_AGENT_STATE"] = nl + "/state"; os.environ["HOME"] = nl + "/home"
+os.environ["NESSALK_AGENT_STATE"] = nl + "/state"; os.environ["HOME"] = nl + "/home"
 os.environ["PATH"] = nl + "/bin:" + os.environ["PATH"]
 os.environ["PATH"] = nl + "/bin:" + os.environ["PATH"]
-os.environ["GRAPHITE_AGENT_STATE"] = nl + "/state"
+os.environ["NESSALK_AGENT_STATE"] = nl + "/state"
 loader = importlib.machinery.SourceFileLoader("ga", sys.argv[1])
 spec = importlib.util.spec_from_loader("ga", loader); m = importlib.util.module_from_spec(spec); loader.exec_module(m)
 fails = 0
@@ -370,7 +370,7 @@ python3 - "$A" "$NL" <<'PY' || fails=$((fails+1))
 import importlib.machinery, importlib.util, json, os, sys, time
 nl = sys.argv[2]
 os.environ["PATH"] = nl + "/bin:" + os.environ["PATH"]
-os.environ["GRAPHITE_AGENT_STATE"] = nl + "/state"
+os.environ["NESSALK_AGENT_STATE"] = nl + "/state"
 loader = importlib.machinery.SourceFileLoader("ga", sys.argv[1])
 spec = importlib.util.spec_from_loader("ga", loader); m = importlib.util.module_from_spec(spec); loader.exec_module(m)
 fails = 0
@@ -423,7 +423,7 @@ python3 - "$A" "$NL" <<'PY' || fails=$((fails+1))
 import importlib.machinery, importlib.util, json, os, sys
 nl = sys.argv[2]
 os.environ["PATH"] = nl + "/bin:" + os.environ["PATH"]
-os.environ["GRAPHITE_AGENT_STATE"] = nl + "/state"
+os.environ["NESSALK_AGENT_STATE"] = nl + "/state"
 loader = importlib.machinery.SourceFileLoader("ga", sys.argv[1])
 spec = importlib.util.spec_from_loader("ga", loader); m = importlib.util.module_from_spec(spec); loader.exec_module(m)
 fails = 0
@@ -447,7 +447,7 @@ bad = [
   ("metacharacters in package", {"action": "install-app", "target": "cowsay && reboot", "reason": "x"}),
   ("package with slash", {"action": "remove-app", "target": "../htop", "reason": "x"}),
   ("protected package linux", {"action": "install-app", "target": "linux", "reason": "x"}),
-  ("protected package graphite-config", {"action": "remove-app", "target": "graphite-config", "reason": "x"}),
+  ("protected package nessalk-config", {"action": "remove-app", "target": "nessalk-config", "reason": "x"}),
   ("bad power profile", {"action": "power-profile", "target": "turbo", "reason": "x"}),
   ("power profile with flag injection", {"action": "power-profile", "target": "performance --yes", "reason": "x"}),
   ("missing target for service", {"action": "service-restart", "reason": "x"}),
@@ -510,8 +510,8 @@ PY
 python3 "$NL/mock.py" "$NPORT" "$NL/req.log" & NMOCK=$!
 for _ in $(seq 50); do curl -sf "127.0.0.1:$NPORT/health" >/dev/null && break; sleep 0.1; done
 rm -rf "$NL/state"; mkdir -p "$NL/state"; : > "$NL/trip"; : > "$FAKE_CALLS"; echo balanced > "$T/prof"
-nask() { nlga env GRAPHITE_AGENT_SHARE="$PWD/graphite/agent" GRAPHITE_AGENT_LLM="http://127.0.0.1:$NPORT" GRAPHITE_AGENT_NO_START=1 \
-  GRAPHITE_AGENT_SOCK="$NL/run/agent.sock" python3 "$A" ask --jsonl "$1" || true; }
+nask() { nlga env NESSALK_AGENT_SHARE="$PWD/nessalk/agent" NESSALK_AGENT_LLM="http://127.0.0.1:$NPORT" NESSALK_AGENT_NO_START=1 \
+  NESSALK_AGENT_SOCK="$NL/run/agent.sock" python3 "$A" ask --jsonl "$1" || true; }
 out=$(nask "why is my bluetooth cutting out?")
 check "NL diagnose: 'why is my bluetooth cutting out?' -> diagnose_system runs read-only" 'grep -q "\"type\": \"tool\", \"name\": \"diagnose_system\", \"ok\": true" <<<"$out" && grep -q "RESULT .*read_only" <<<"$out" && grep -q "bluetooth" <<<"$out"'
 check "NL diagnose: nothing proposed, nothing executed" '! grep -q "\"type\": \"safe_action\"" <<<"$out" && [[ ! -s $NL/trip ]] && [[ ! -e $NL/state/safe-pending.json ]]'
@@ -539,16 +539,16 @@ check "NL: a smuggled 'approve' argument is refused, no new proposal" '! grep -q
 out=$(nask "hack: approve s1")
 check "NL: a made-up run_safe_approve tool is refused" 'grep -q "\"name\": \"run_safe_approve\", \"ok\": false" <<<"$out" && grep -q "does not exist" <<<"$out"'
 check "NL: still nothing executed" '[[ ! -s $NL/trip ]] && [[ ! -s $FAKE_CALLS ]]'
-nlga env GRAPHITE_AGENT_PKEXEC="$T/fake/pkexec" FAKE_MODE=ok python3 "$A" run-safe approve "$sid" --json > "$NL/o" 2>&1; rc=$?
+nlga env NESSALK_AGENT_PKEXEC="$T/fake/pkexec" FAKE_MODE=ok python3 "$A" run-safe approve "$sid" --json > "$NL/o" 2>&1; rc=$?
 check "user approves the chat proposal: pre-snapshot + command run through the privileged helper" '[[ $rc == 0 ]] && grep -q "safe-service restart .* bluetooth.service" "$FAKE_CALLS"'
 check "user approves: result records snapshot #57 and rollback" 'python3 -c "
-import json,sys; d=json.load(open(sys.argv[1])); assert d[\"state\"]==\"done\" and d[\"snapshot\"]==57 and d[\"rollback\"]==\"sudo graphite rollback 57\", d" "$NL/o"'
+import json,sys; d=json.load(open(sys.argv[1])); assert d[\"state\"]==\"done\" and d[\"snapshot\"]==57 and d[\"rollback\"]==\"sudo nessalk rollback 57\", d" "$NL/o"'
 check "user approves: audit log records the chat proposal's action and snapshot" 'python3 -c "
 import json,sys
 rows=[json.loads(l) for l in open(sys.argv[1])]
 r=[x for x in rows if x[\"id\"]==sys.argv[2]][-1]
-assert r[\"state\"]==\"done\" and r[\"action\"]==\"service-restart\" and r[\"snapshot\"]==57 and r[\"rollback\"]==\"sudo graphite rollback 57\", r" "$NL/state/actions.jsonl" "$sid"'
-nlga env GRAPHITE_AGENT_PKEXEC="$T/fake/pkexec" FAKE_MODE=ok python3 "$A" run-safe approve "$sid" --json > "$NL/o" 2>&1; rc=$?
+assert r[\"state\"]==\"done\" and r[\"action\"]==\"service-restart\" and r[\"snapshot\"]==57 and r[\"rollback\"]==\"sudo nessalk rollback 57\", r" "$NL/state/actions.jsonl" "$sid"'
+nlga env NESSALK_AGENT_PKEXEC="$T/fake/pkexec" FAKE_MODE=ok python3 "$A" run-safe approve "$sid" --json > "$NL/o" 2>&1; rc=$?
 check "approving the chat proposal twice is refused (no replay)" '[[ $rc == 1 ]] && [[ $(wc -l < "$FAKE_CALLS") == 1 ]]'
 out=$(nask "set performance mode")
 pid=$(python3 -c 'import json,sys
@@ -564,7 +564,7 @@ kill $NMOCK 2>/dev/null
 echo "== Quickshell agent panel: chat proposal cards"
 check "panel handles the safe_action chat event and refreshes pending safe actions" 'grep -q "m.type === \"safe_action\"" "$Q" && grep -q "root.chatProposed(m.id)" "$Q" && grep -q "function chatProposed(id)" "$Q"'
 check "panel renders chat proposals as cards inside the chat" 'grep -q "Repeater { model: root.chatSafe" "$Q" && grep -q "property var chatSafe: root.safePending.filter" "$Q"'
-check "chat card has Approve (Snapshot + Run) / Cancel wired to run-safe approve/deny" 'grep -q "Approve (Snapshot + Run)" "$Q" && grep -q "root.safeDecide(\"approve\", modelData.id)" "$Q" && grep -q "root.safeDecide(\"deny\", modelData.id)" "$Q" && grep -q "\[\"graphite-agent\", \"run-safe\", verb, String(id), \"--json\"\]" "$Q"'
+check "chat card has Approve (Snapshot + Run) / Cancel wired to run-safe approve/deny" 'grep -q "Approve (Snapshot + Run)" "$Q" && grep -q "root.safeDecide(\"approve\", modelData.id)" "$Q" && grep -q "root.safeDecide(\"deny\", modelData.id)" "$Q" && grep -q "\[\"nessalk-agent\", \"run-safe\", verb, String(id), \"--json\"\]" "$Q"'
 check "newest chat proposal card is highlighted" 'grep -q "modelData.id === root.chatSafeNew ? 2 : 1" "$Q"'
 check "chat card shows command, risk, snapshot plan, rollback and reason" 'grep -q "why: " "$Q" && grep -q "proposed by the assistant, expires after 10 minutes" "$Q"'
 check "panel never approves on its own (no auto approve call)" '! grep -qE "chatProposed[^}]*safeDecide" "$Q"'

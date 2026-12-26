@@ -4,7 +4,7 @@ screendump every "RICE-SHOT <name>" scene to out/rice/<name>.png.
 Usage: tests/rice-shots.py [ISO]"""
 import glob, http.server, os, re, socket, socketserver, subprocess, sys, threading, time
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-ISO = [a for a in sys.argv[1:] if a.endswith(".iso")][0] if [a for a in sys.argv[1:] if a.endswith(".iso")] else max(glob.glob(os.path.join(ROOT, "out", "graphite-2*.iso")), key=os.path.getmtime)
+ISO = [a for a in sys.argv[1:] if a.endswith(".iso")][0] if [a for a in sys.argv[1:] if a.endswith(".iso")] else max(glob.glob(os.path.join(ROOT, "out", "nessalk-2*.iso")), key=os.path.getmtime)
 OUT = os.path.join(ROOT, "out", "rice"); os.makedirs(OUT, exist_ok=True)
 PORT = 8799
 www = os.path.join(OUT, "www"); os.makedirs(www, exist_ok=True)
@@ -14,14 +14,14 @@ if "--override" in sys.argv:
     files = sys.argv[sys.argv.index("--override") + 1].split(",")
     for f in files:
         dst = os.path.join(www, "override", f if f != "config/hypr/hyprland.conf" else "hyprland.conf")
-        os.makedirs(os.path.dirname(dst), exist_ok=True); subprocess.run(["cp", os.path.join(ROOT, "graphite", f), dst], check=True)
+        os.makedirs(os.path.dirname(dst), exist_ok=True); subprocess.run(["cp", os.path.join(ROOT, "nessalk", f), dst], check=True)
     open(os.path.join(www, "override", "files.txt"), "w").write("\n".join(f for f in files if not f.startswith("config/")) + "\n")
 else:
     subprocess.run(["rm", "-rf", os.path.join(www, "override")])
 if "--pkg" in sys.argv:
     os.makedirs(os.path.join(www, "override"), exist_ok=True); names = []
     for f in sys.argv[sys.argv.index("--pkg") + 1].split(","):
-        for x in (f, f + ".sig", os.path.join(os.path.dirname(f), "graphite.pub")): subprocess.run(["cp", x, os.path.join(www, "override")], check=True)
+        for x in (f, f + ".sig", os.path.join(os.path.dirname(f), "nessalk.pub")): subprocess.run(["cp", x, os.path.join(www, "override")], check=True)
         names.append(os.path.basename(f))
     open(os.path.join(www, "override", "pkgs.txt"), "w").write("\n".join(names) + "\n")
 class Q(http.server.SimpleHTTPRequestHandler):
@@ -30,12 +30,12 @@ class Q(http.server.SimpleHTTPRequestHandler):
 socketserver.TCPServer.allow_reuse_address = True
 srv = socketserver.ThreadingTCPServer(("0.0.0.0", PORT), Q); threading.Thread(target=srv.serve_forever, daemon=True).start()
 kd = os.path.join(OUT, "kernel"); os.makedirs(kd, exist_ok=True)
-subprocess.run(["7z", "e", "-y", f"-o{kd}", ISO, "graphite/boot/x86_64/vmlinuz-linux", "graphite/boot/x86_64/initramfs-linux.img"], check=True, stdout=subprocess.DEVNULL)
+subprocess.run(["7z", "e", "-y", f"-o{kd}", ISO, "nessalk/boot/x86_64/vmlinuz-linux", "nessalk/boot/x86_64/initramfs-linux.img"], check=True, stdout=subprocess.DEVNULL)
 label = subprocess.run(["sh", "-c", f"dd if='{ISO}' bs=1 skip=32808 count=32 2>/dev/null"], capture_output=True).stdout.decode().strip()
 sock = os.path.join(OUT, "mon.sock")
 cmd = ["qemu-system-x86_64", "-machine", "q35", "-accel", "tcg,thread=multi", "-cpu", "max", "-m", "6144", "-smp", "4",
        "-kernel", f"{kd}/vmlinuz-linux", "-initrd", f"{kd}/initramfs-linux.img",
-       "-append", f"archisobasedir=graphite archisolabel={label} console=tty0 console=ttyS0,115200 graphite.tz=America/Toronto graphite.autorun=http://10.0.2.2:{PORT}/rice-demo.sh",
+       "-append", f"archisobasedir=nessalk archisolabel={label} console=tty0 console=ttyS0,115200 nessalk.tz=America/Toronto nessalk.autorun=http://10.0.2.2:{PORT}/rice-demo.sh",
        "-cdrom", ISO, "-display", "none", "-vga", "none", "-device", "virtio-vga,xres=1280,yres=800",
        "-serial", "stdio", "-monitor", f"unix:{sock},server,nowait", "-nic", "user,model=virtio-net-pci", "-no-reboot"]
 log = open(os.path.join(OUT, "serial.log"), "wb")

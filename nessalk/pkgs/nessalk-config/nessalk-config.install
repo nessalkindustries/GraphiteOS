@@ -1,0 +1,24 @@
+_identity() { systemd-tmpfiles --create 00-nessalk-os-release.conf 2>/dev/null || ln -sf ../usr/lib/nessalk-release /etc/os-release; }
+post_install() {
+  _identity
+  echo ":: Nessalk: run 'nessalk install' (or install.sh) to enable services and set up Snapper."
+  echo ":: Existing users get the defaults with: nessalk install --no-packages --user <name>"
+}
+post_upgrade() {
+  _identity
+  # systems installed before the boot health check existed: enable it on upgrade (idempotent)
+  if command -v systemctl >/dev/null 2>&1; then
+    systemctl disable graphite-boot-check.service >/dev/null 2>&1 || true
+    if [[ -f /usr/lib/systemd/system/nessalk-boot-check.service ]]; then
+      systemctl enable nessalk-boot-check.service >/dev/null 2>&1 || true
+    fi
+  fi
+  # NVIDIA suspend/resume + laptop lid settings for this machine (idempotent; never fails the upgrade)
+  if [[ -x /usr/share/nessalk/bin/nessalk-power ]]; then
+    /usr/share/nessalk/bin/nessalk-power setup >/dev/null 2>&1 || true
+  fi
+  echo ":: Nessalk updated. Pending per-user migrations run with: nessalk migrate"
+}
+pre_remove() {
+  ln -sf ../usr/lib/os-release /etc/os-release
+}

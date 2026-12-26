@@ -1,27 +1,27 @@
 #!/usr/bin/env bash
 # Offline fast install (docs/fast-install.md): image build cleanup, image verification + fallback
-# logic in graphite-iso-install, the GUI backend's offline rule, and the harness switch.
+# logic in nessalk-iso-install, the GUI backend's offline rule, and the harness switch.
 set -uo pipefail
 cd "$(dirname "$0")/.." || exit 1
 fail=0; ok() { echo "ok   $*"; }; bad() { echo "FAIL $*"; fail=1; }
-I=graphite/bin/graphite-iso-install
+I=nessalk/bin/nessalk-iso-install
 T=$(mktemp -d); trap 'rm -rf "$T"' EXIT
 
 # 1. one base package list: base.txt == the installer's built-in fallback list
-want=$(sed -e 's/#.*//' -e '/^[[:space:]]*$/d' graphite/packages/base.txt | tr '\n' ' ')
+want=$(sed -e 's/#.*//' -e '/^[[:space:]]*$/d' nessalk/packages/base.txt | tr '\n' ' ')
 have=$(sed -n 's/^BASE_PKGS=(\(.*\))$/\1/p' "$I" | head -1)
 [[ "${want% }" == "$have" ]] && ok "base.txt matches the installer's fallback list" || bad "base list differs: '$want' vs '$have'"
-grep -q 'graphite/packages/base.txt' tools/build-image.sh && ok "image build uses base.txt" || bad "build-image.sh does not read base.txt"
+grep -q 'nessalk/packages/base.txt' tools/build-image.sh && ok "image build uses base.txt" || bad "build-image.sh does not read base.txt"
 # base.txt is read line by line (mapfile) and each line goes to pacstrap as one argument, so every
 # non-comment line must hold exactly one package name (no spaces/tabs). Comments and blank lines are fine.
-multi=$(awk '{ sub(/#.*/, ""); if ($0 ~ /[^[:space:]][[:space:]]+[^[:space:]]/) printf "line %d: %s; ", NR, $0 }' graphite/packages/base.txt)
+multi=$(awk '{ sub(/#.*/, ""); if ($0 ~ /[^[:space:]][[:space:]]+[^[:space:]]/) printf "line %d: %s; ", NR, $0 }' nessalk/packages/base.txt)
 [[ -z $multi ]] && ok "base.txt: one package per line (no multi-package lines)" || bad "base.txt has lines with more than one package: $multi"
-grep -q 'graphite-agent-model graphite-agent-voice-model graphite-gaming' tools/build-image.sh && ok "agent models pre-installed in the image" || bad "models not in the image"
-grep -q 'already in the install image' graphite/bin/graphite-iso-install && ok "installer skips the ISO-repo model install when the image has them" || bad "installer re-installs the models"
+grep -q 'nessalk-agent-model nessalk-agent-voice-model nessalk-gaming' tools/build-image.sh && ok "agent models pre-installed in the image" || bad "models not in the image"
+grep -q 'already in the install image' nessalk/bin/nessalk-iso-install && ok "installer skips the ISO-repo model install when the image has them" || bad "installer re-installs the models"
 grep -q 'pacman -r "$ROOT" -Qkq' tools/build-image.sh && ok "image build fails if pacman -Qk finds missing files" || bad "no pacman -Qk gate in the image build"
-grep -q "uncompressed@name(graphite-root.sfs)" build.sh && ok "live squashfs stores the image uncompressed (no 10 h xz pass)" || bad "image still xz-compressed twice"
-grep -q -- '-exclude-file /tmp/graphite-desktop-exclude' graphite/bin/graphite-iso-install && grep -q 'pacman -Rs --dbonly --noscriptlet' graphite/bin/graphite-iso-install && ok "desktop profile: gaming/dev files skipped at copy, db entries dropped" || bad "desktop profile path"
-grep -q "mkinitcpio -p" graphite/bin/graphite-iso-install && grep -q 'for p in /etc/mkinitcpio.d/\*.preset' graphite/bin/graphite-iso-install && ok "initramfs: every preset, in parallel, one chroot" || bad "mkinitcpio parallel"
+grep -q "uncompressed@name(nessalk-root.sfs)" build.sh && ok "live squashfs stores the image uncompressed (no 10 h xz pass)" || bad "image still xz-compressed twice"
+grep -q -- '-exclude-file /tmp/nessalk-desktop-exclude' nessalk/bin/nessalk-iso-install && grep -q 'pacman -Rs --dbonly --noscriptlet' nessalk/bin/nessalk-iso-install && ok "desktop profile: gaming/dev files skipped at copy, db entries dropped" || bad "desktop profile path"
+grep -q "mkinitcpio -p" nessalk/bin/nessalk-iso-install && grep -q 'for p in /etc/mkinitcpio.d/\*.preset' nessalk/bin/nessalk-iso-install && ok "initramfs: every preset, in parallel, one chroot" || bad "mkinitcpio parallel"
 
 # 1b. desktop profile trimming: pacman rejects --nosave (-n) together with --dbonly
 # ("invalid option: '--nosave' and '--dbonly' may not be used together"), which broke the live
@@ -55,10 +55,10 @@ for no, line in enumerate(open(sys.argv[1]), 1):
 print("\n".join(bad))
 PY
 )
-[[ -z $pac_conflict ]] && ok "graphite-iso-install: no pacman removal combines --nosave (-n) with --dbonly" || bad "pacman --nosave + --dbonly (rejected by pacman): $pac_conflict"
-trim=$(grep -E '^[[:space:]]*achroot "\$MNT" pacman -R[^|]*graphite-gaming graphite-dev' "$I" | grep -- '--dbonly' | sed 's/^[[:space:]]*//')
-[[ $trim == 'achroot "$MNT" pacman -Rs --dbonly --noscriptlet --noconfirm graphite-gaming graphite-dev >/dev/null || die "could not remove graphite-gaming/graphite-dev"' ]] && ok "desktop profile: db-only trim is 'pacman -Rs --dbonly --noscriptlet --noconfirm graphite-gaming graphite-dev'" || bad "desktop profile db-only trim command: '$trim'"
-[[ $(grep -cE 'pacman -Rns --noconfirm graphite-gaming graphite-dev' "$I") -eq 1 ]] && ok "desktop profile fallback (files copied) still removes with 'pacman -Rns'" || bad "desktop profile fallback removal changed"
+[[ -z $pac_conflict ]] && ok "nessalk-iso-install: no pacman removal combines --nosave (-n) with --dbonly" || bad "pacman --nosave + --dbonly (rejected by pacman): $pac_conflict"
+trim=$(grep -E '^[[:space:]]*achroot "\$MNT" pacman -R[^|]*nessalk-gaming nessalk-dev' "$I" | grep -- '--dbonly' | sed 's/^[[:space:]]*//')
+[[ $trim == 'achroot "$MNT" pacman -Rs --dbonly --noscriptlet --noconfirm nessalk-gaming nessalk-dev >/dev/null || die "could not remove nessalk-gaming/nessalk-dev"' ]] && ok "desktop profile: db-only trim is 'pacman -Rs --dbonly --noscriptlet --noconfirm nessalk-gaming nessalk-dev'" || bad "desktop profile db-only trim command: '$trim'"
+[[ $(grep -cE 'pacman -Rns --noconfirm nessalk-gaming nessalk-dev' "$I") -eq 1 ]] && ok "desktop profile fallback (files copied) still removes with 'pacman -Rns'" || bad "desktop profile fallback removal changed"
 
 # 2. image build strips per-machine secrets and IDs
 R=$T/root; mkdir -p "$R"/{etc/pacman.d/gnupg,etc/nvme,etc/iscsi,etc/ssh,var/cache/pacman/pkg,var/lib/pacman/sync,var/log,var/cache/ldconfig,var/lib/systemd,boot,home/x,root,usr/bin}
@@ -73,24 +73,24 @@ left=$(cd "$R" && find . -type f | sort | tr '\n' ' ')
 # package-owned paths survive the cleanup (run 7: /var/log/old/ was deleted, pacman -Qk filesystem failed)
 R2=$T/root2; mkdir -p "$R2"/{var/log/old,var/log/journal,var/log/junkdir,root,etc}; echo x > "$R2/var/log/pacman.log"; echo x > "$R2/var/log/btmp"; echo x > "$R2/etc/machine-id"
 printf '%s/var/log/\n%s/var/log/old/\n%s/var/log/journal/\n%s/var/log/btmp\n%s/root/\n' "$R2" "$R2" "$R2" "$R2" "$R2" > "$T/owned"
-GRAPHITE_IMAGE_OWNED_LIST=$T/owned bash tools/build-image.sh --clean "$R2"
+NESSALK_IMAGE_OWNED_LIST=$T/owned bash tools/build-image.sh --clean "$R2"
 [[ -d $R2/var/log/old && -d $R2/var/log/journal && -f $R2/var/log/btmp && ! -e $R2/var/log/pacman.log && ! -e $R2/var/log/junkdir && ! -e $R2/etc/machine-id ]] && ok "cleanup keeps package-owned paths (owned list in pacman -r ROOT-prefixed format), removes unowned ones" || bad "owned-path cleanup: $(cd "$R2" && find . | sort | tr '\n' ' ')"
 # trailing slash on ROOT, regex metacharacters in the path
 R3="$T/ro.ot[1]"; mkdir -p "$R3/var/log/old" "$R3/var/log/junk"; printf '%s/var/log/old/\n' "$R3" > "$T/owned3"
-GRAPHITE_IMAGE_OWNED_LIST=$T/owned3 bash tools/build-image.sh --clean "$R3/"
+NESSALK_IMAGE_OWNED_LIST=$T/owned3 bash tools/build-image.sh --clean "$R3/"
 [[ -d $R3/var/log/old && ! -e $R3/var/log/junk ]] && ok "owned list: ROOT with trailing slash and regex characters handled" || bad "prefix edge cases: $(cd "$R3" && find . | sort | tr '\n' ' ')"
 grep -qF 'strip_root "$ROOT" | sort -u) <(pacman -r "$ROOT" -Qlq "${KEEP[@]}" | strip_root "$ROOT"' tools/build-image.sh && ok "desktop-exclude list strips the ROOT prefix from pacman -r -Qlq" || bad "desktop-exclude list still keeps the ROOT prefix"
 
 # 3. image_check: verified / damaged / missing (function taken from the installer)
 sed -n '/^image_check() {/,/^}/p' "$I" > "$T/ic.sh"
 [[ -s $T/ic.sh ]] || bad "image_check not found"
-D=$T/img; mkdir -p "$D"; head -c 300000 /dev/urandom > "$D/graphite-root.sfs"; (cd "$D" && sha256sum graphite-root.sfs > graphite-root.sfs.sha256)
+D=$T/img; mkdir -p "$D"; head -c 300000 /dev/urandom > "$D/nessalk-root.sfs"; (cd "$D" && sha256sum nessalk-root.sfs > nessalk-root.sfs.sha256)
 mkdir -p "$T/bin"; printf '#!/bin/sh\nexit 0\n' > "$T/bin/unsquashfs"; chmod +x "$T/bin/unsquashfs"
-run_ic() { PATH="$T/bin:$PATH" IMAGE_SFS="$D/graphite-root.sfs" bash -c "source '$T/ic.sh'; image_check"; }
+run_ic() { PATH="$T/bin:$PATH" IMAGE_SFS="$D/nessalk-root.sfs" bash -c "source '$T/ic.sh'; image_check"; }
 run_ic >/dev/null && ok "image_check accepts a matching sha256" || bad "image_check rejected a good image"
-printf 'x' | dd of="$D/graphite-root.sfs" bs=1 seek=1000 conv=notrunc 2>/dev/null
+printf 'x' | dd of="$D/nessalk-root.sfs" bs=1 seek=1000 conv=notrunc 2>/dev/null
 o=$(run_ic) && bad "image_check accepted a damaged image" || { [[ $o == *damaged* ]] && ok "image_check rejects a damaged image" || bad "damaged image message: $o"; }
-rm -f "$D/graphite-root.sfs"
+rm -f "$D/nessalk-root.sfs"
 o=$(run_ic) && bad "image_check accepted a missing image" || { [[ $o == *"no install image"* ]] && ok "image_check reports a missing image" || bad "missing image message: $o"; }
 
 # 4. order and fallback in the installer
@@ -105,24 +105,24 @@ for k in 'pacman-key --init' 'systemd-machine-id-setup' 'nvme gen-hostnqn' 'iscs
 done
 grep -q "image /boot staging directory" "$I" && grep -q 'no machine-id generated' "$I" && ok "verify_install checks machine-id + keyring" || bad "verify_install not extended"
 grep -q 'Type the disk name' "$I" && grep -q 'is the drive this live system booted from' "$I" && ok "disk confirmation + boot-USB refusal intact" || bad "disk safety checks changed"
-grep -q 'SigLevel = Required' "$I" && ok "signed [graphite] policy intact" || bad "SigLevel Required missing"
+grep -q 'SigLevel = Required' "$I" && ok "signed [nessalk] policy intact" || bad "SigLevel Required missing"
 
 # 5. GUI backend: offline is fine with an image, not for method=network
-G=graphite/bin/graphite-installer; GD=$T/gi; mkdir -p "$GD"; mkdir -p "$T/img2"; : > "$T/img2/graphite-root.sfs"; echo 0 > "$T/img2/graphite-root.sfs.sha256"
+G=nessalk/bin/nessalk-installer; GD=$T/gi; mkdir -p "$GD"; mkdir -p "$T/img2"; : > "$T/img2/nessalk-root.sfs"; echo 0 > "$T/img2/nessalk-root.sfs.sha256"
 printf 'disk=/dev/null\nuser=tester\npassword=x\nluks=12345678\nmethod=image\n' > "$GD/answers"
-o=$(GRAPHITE_INSTALLER_DIR=$GD GRAPHITE_IMAGE_DIR=$T/img2 GRAPHITE_NET_CHECK_HOST=offline.invalid bash $G check 2>&1)
+o=$(NESSALK_INSTALLER_DIR=$GD NESSALK_IMAGE_DIR=$T/img2 NESSALK_NET_CHECK_HOST=offline.invalid bash $G check 2>&1)
 [[ $o != *"No internet"* ]] && ok "GUI: no internet needed for an image install" || bad "GUI blocks offline image install: $o"
 sed -i 's/^method=.*/method=network/' "$GD/answers"
-o=$(GRAPHITE_INSTALLER_DIR=$GD GRAPHITE_IMAGE_DIR=$T/img2 GRAPHITE_NET_CHECK_HOST=offline.invalid bash $G check 2>&1)
+o=$(NESSALK_INSTALLER_DIR=$GD NESSALK_IMAGE_DIR=$T/img2 NESSALK_NET_CHECK_HOST=offline.invalid bash $G check 2>&1)
 [[ $o == *"No internet"* ]] && ok "GUI: network method still needs internet" || bad "GUI network method offline: $o"
-o=$(GRAPHITE_INSTALLER_DIR=$GD GRAPHITE_IMAGE_DIR=$T/none bash $G defaults 2>&1)
+o=$(NESSALK_INSTALLER_DIR=$GD NESSALK_IMAGE_DIR=$T/none bash $G defaults 2>&1)
 [[ $o == *method=network* ]] && ok "GUI: defaults to network when the ISO has no image" || bad "defaults: $o"
 grep -q 'args+=(--network-install)' $G && ok "GUI passes --network-install" || bad "GUI method not passed"
 
 # 6. squashfs round trip, one check per property. unsquashfs restores ownership, setuid/setgid bits and
 # security.* xattrs (file capabilities, e.g. newuidmap's cap_setuid) only when it runs as root: as any other
 # user it clears 06000 on purpose (squashfs-tools unsquashfs.c set_attributes). The installer always runs
-# it as root (graphite-iso-install re-execs itself with sudo), so those checks run as root or via sudo -n,
+# it as root (nessalk-iso-install re-execs itself with sudo), so those checks run as root or via sudo -n,
 # and say SKIP with the reason when neither is available. Same compression flags as tools/build-image.sh.
 mk=$(grep -m1 '^mksquashfs ' tools/build-image.sh); un=$(grep -m1 'unsquashfs -f -d "\$MNT"' "$I")
 [[ $mk == *"-comp zstd"* && $mk != *-no-xattrs* ]] && ok "image build: zstd squashfs that keeps xattrs (no -no-xattrs)" || bad "image build mksquashfs flags: $mk"
@@ -159,13 +159,13 @@ if command -v mksquashfs >/dev/null && command -v unsquashfs >/dev/null; then
     # chown clears setuid and capabilities, so set them after it; cap_net_raw+ep as a raw v2 security.capability
     "${SU[@]}" chown 0:0 "$R/usr/bin/t" "$R/usr/bin/c" && "${SU[@]}" chmod 4755 "$R/usr/bin/t" && "${SU[@]}" chmod 755 "$R/usr/bin/c"
     CAP='import os,struct,sys; v=struct.pack("<5I",0x02000001,1<<13,0,0,0)'
-    "${SU[@]}" python3 -c "$CAP; os.setxattr(sys.argv[1],'security.capability',v); os.setxattr(sys.argv[1],'user.graphite',b'1')" "$R/usr/bin/c" 2>/dev/null && xa=1 || xa=0
+    "${SU[@]}" python3 -c "$CAP; os.setxattr(sys.argv[1],'security.capability',v); os.setxattr(sys.argv[1],'user.nessalk',b'1')" "$R/usr/bin/c" 2>/dev/null && xa=1 || xa=0
     if o=$("${SU[@]}" mksquashfs "$R" "$T/r.sfs" "${SQF[@]}" 2>&1) && o=$("${SU[@]}" unsquashfs -f -d "$T/rout" -no-progress "$T/r.sfs" 2>&1); then
       m=$(stat -c '%a %u:%g' "$T/rout/usr/bin/t" 2>&1)
       [[ $m == "4755 0:0" ]] && ok "squashfs: root extraction keeps setuid + root owner (4755 0:0)" || bad "squashfs root extraction: expected '4755 0:0', got '$m'"
       if ((xa)); then
         "${SU[@]}" python3 -c "$CAP; sys.exit(os.getxattr(sys.argv[1],'security.capability')!=v)" "$T/rout/usr/bin/c" 2>/dev/null && ok "squashfs: file capability (security.capability cap_net_raw+ep) survives the round trip" || bad "squashfs: file capability lost in the round trip"
-        "${SU[@]}" python3 -c "import os,sys; sys.exit(os.getxattr(sys.argv[1],'user.graphite')!=b'1')" "$T/rout/usr/bin/c" 2>/dev/null && ok "squashfs: user xattr survives the round trip" || bad "squashfs: user xattr lost in the round trip"
+        "${SU[@]}" python3 -c "import os,sys; sys.exit(os.getxattr(sys.argv[1],'user.nessalk')!=b'1')" "$T/rout/usr/bin/c" 2>/dev/null && ok "squashfs: user xattr survives the round trip" || bad "squashfs: user xattr lost in the round trip"
       else echo "skip squashfs xattr/capability round trip (this filesystem at $T refused security.capability or user.* xattrs)"; fi
     else bad "squashfs root round trip failed: $(tail -n 3 <<<"$o")"; fi
     "${SU[@]}" rm -rf "$R" "$T/rout" "$T/r.sfs"
@@ -173,9 +173,9 @@ if command -v mksquashfs >/dev/null && command -v unsquashfs >/dev/null; then
 else echo "skip squashfs round trip (squashfs-tools not installed here; the VM test covers it)"; fi
 
 # 7. build + harness wiring
-grep -q 'tools/build-image.sh' build.sh && grep -q 'GRAPHITE_NO_IMAGE' build.sh && ok "build.sh builds the image (GRAPHITE_NO_IMAGE=1 opts out)" || bad "build.sh wiring"
+grep -q 'tools/build-image.sh' build.sh && grep -q 'NESSALK_NO_IMAGE' build.sh && ok "build.sh builds the image (NESSALK_NO_IMAGE=1 opts out)" || bad "build.sh wiring"
 grep -q '^squashfs-tools$' packages.x86_64 && ok "live ISO has squashfs-tools (unsquashfs)" || bad "squashfs-tools missing from packages.x86_64"
 python3 -c "import sys; sys.path.insert(0,'tests'); import harness_lib as h; a=h.parse_harness_args(['x.iso','--install-method','network']); assert a.install_method=='network'; assert h.parse_harness_args(['x.iso']).install_method=='image'" && ok "harness --install-method" || bad "harness --install-method"
-grep -q 'GRAPHITE_TEST_METHOD' tests/autoinstall.sh && grep -q -- '--network-install --disk' tests/autoinstall.sh && ok "autoinstall: method switch + offline preflight forces the network method" || bad "autoinstall wiring"
+grep -q 'NESSALK_TEST_METHOD' tests/autoinstall.sh && grep -q -- '--network-install --disk' tests/autoinstall.sh && ok "autoinstall: method switch + offline preflight forces the network method" || bad "autoinstall wiring"
 ((fail)) && { echo "fast-install-check: FAIL"; exit 1; }
 echo "fast-install-check: all passed"

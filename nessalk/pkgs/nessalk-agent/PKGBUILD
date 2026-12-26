@@ -1,0 +1,51 @@
+# shellcheck shell=bash disable=SC2034,SC2154
+# Nessalk Agent (installed by default: build.sh + install/packages.sh): local assistant panel
+# (Super+Shift+A). Stage 2: session daemon (nessalk-agent.socket, enabled for all users), task
+# history + audit log, notes (SQLite FTS5), more read-only tools. Stage 3: proposed changes
+# (settings, theme, apps) approved in the panel, snapshot first, undo; pkexec helper for software.
+# Stage 4: offline voice: whisper.cpp speech input (model: nessalk-agent-voice-model, ~60 MB),
+# RHVoice speech output, audio only in RAM; Super+Alt+A push-to-talk. Stage 5: a coordinator hands
+# sub-tasks to specialist agents (system, settings, software, notes, help) with restricted tools,
+# one after another on the same local model; `nessalk-agent agents off` = one agent.
+# Stage 6: optional Grok tier (off by default): the user's own xAI API key in their keyring
+# (libsecret's secret-tool) or a 0600 file, HTTPS to api.x.ai, local fallback, daily cap.
+# The model is the separate nessalk-agent-model package (~1.4 GB, installed by default);
+# `nessalk-agent setup-model` is the repair/fallback. nessalk-llm.service: user unit, never enabled.
+pkgname=nessalk-agent
+pkgver=0.6.0
+pkgrel=6
+pkgdesc="Nessalk Agent: offline assistant (llama.cpp, local Qwen model, notes, safe changes, voice)"
+arch=(any)
+url="https://github.com/nessalkindustries/NessalkOS"
+license=(MIT)
+replaces=(graphite-agent)
+provides=(graphite-agent)
+conflicts=(graphite-agent)
+depends=(python llama-cpp quickshell nessalk-config libarchive iproute2 polkit snapper
+         pipewire-audio whisper-cpp rhvoice rhvoice-voice-slt libsecret)
+# the model: nessalk-agent-model (installed by default; setup-model is the fallback)
+optdepends=("nessalk-agent-model: the offline model (installed by default)"
+            "nessalk-agent-voice-model: offline speech recognition (installed by default)"
+            "kitty: setup-model window from the panel"
+            "gnome-keyring: a Secret Service keyring for the optional Grok API key (else a 0600 file)")
+
+package() {
+  local src=${NESSALK_SRC:-${GRAPHITE_SRC:-$startdir/../..}}
+  install -Dm755 "$src/agent/nessalk-agent" "$pkgdir/usr/bin/nessalk-agent"
+  ln -s nessalk-agent "$pkgdir/usr/bin/graphite-agent"
+  install -Dm644 "$src/agent/nessalk-llm.service" "$pkgdir/usr/lib/systemd/user/nessalk-llm.service"
+  install -Dm644 "$src/agent/nessalk-agent.socket" "$pkgdir/usr/lib/systemd/user/nessalk-agent.socket"
+  install -Dm644 "$src/agent/nessalk-agent.service" "$pkgdir/usr/lib/systemd/user/nessalk-agent.service"
+  # the socket is on for every user (no process runs until something connects)
+  install -d "$pkgdir/usr/lib/systemd/user/sockets.target.wants"
+  ln -s ../nessalk-agent.socket "$pkgdir/usr/lib/systemd/user/sockets.target.wants/nessalk-agent.socket"
+  install -Dm644 "$src/agent/help.md" "$pkgdir/usr/share/nessalk-agent/help.md"
+  # the only privileged part: fixed package operations through pkexec (password every time)
+  install -Dm755 "$src/agent/nessalk-agent-helper" "$pkgdir/usr/lib/nessalk-agent/nessalk-agent-helper"
+  install -Dm644 "$src/agent/org.nessalkos.agent.policy" "$pkgdir/usr/share/polkit-1/actions/org.nessalkos.agent.policy"
+  install -Dm644 "$src/agent/quickshell/shell.qml" "$pkgdir/usr/share/nessalk-agent/quickshell/shell.qml"
+  # keybind list for the nessalk_help tool, from the shipped Hyprland config (no drift)
+  WAYLAND_DISPLAY='' PATH="$src/bin:$PATH" bash "$src/bin/nessalk-keybinds" \
+    "$src/templates/hypr-lua/hyprland.lua" > "$pkgdir/usr/share/nessalk-agent/keybinds.txt"
+  [[ -s $pkgdir/usr/share/nessalk-agent/keybinds.txt ]]
+}

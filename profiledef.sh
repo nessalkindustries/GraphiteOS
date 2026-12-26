@@ -1,12 +1,12 @@
 #!/usr/bin/env bash
 # shellcheck disable=SC2034
 
-iso_name="graphite"
-iso_label="GRAPHITE_$(date --date="@${SOURCE_DATE_EPOCH:-$(date +%s)}" +%Y%m)"
-iso_publisher="Graphite <https://github.com/nessalkindustries/GraphiteOS>"
-iso_application="Graphite Live (Hyprland)"
+iso_name="nessalk"
+iso_label="NESSALK_$(date --date="@${SOURCE_DATE_EPOCH:-$(date +%s)}" +%Y%m)"
+iso_publisher="Nessalk <https://github.com/nessalkindustries/NessalkOS>"
+iso_application="Nessalk Live (Hyprland)"
 iso_version="$(date --date="@${SOURCE_DATE_EPOCH:-$(date +%s)}" +%Y.%m.%d)"
-install_dir="graphite"
+install_dir="nessalk"
 bootmodes=('bios.syslinux'
            'uefi.systemd-boot')
 pacman_conf="pacman.conf"
@@ -17,7 +17,7 @@ airootfs_image_type="squashfs"
 airootfs_image_tool_options=('-comp' 'xz' '-Xbcj' 'x86,arm64' '-b' '1M' '-Xdict-size' '1M' '-processors' '4')
 bootstrap_tarball_compression=('zstd' '-c' '-T0' '--auto-threads=logical' '--long' '-19')
 file_permissions=(
-  ["/opt/graphite"]="0:0:755"
+  ["/opt/nessalk"]="0:0:755"
   ["/etc/sudoers.d/g-wheel"]="0:0:440"
   ["/etc/shadow"]="0:0:400"
   ["/root"]="0:0:750"

@@ -1,0 +1,21 @@
+# shellcheck shell=bash disable=SC2034,SC2154
+# Theme store packages (eco-2): one nessalk-theme-NAME package per nessalk/store/themes/nessalk-NAME.
+# The signed repo database is the store index: `nessalk theme browse` reads it with pacman.
+pkgbase=nessalk-themes
+pkgname=(nessalk-theme-gruvbox nessalk-theme-rosepine nessalk-theme-solarized)
+pkgver=0.3.0
+pkgdesc="Nessalk store themes"
+pkgrel=1
+arch=(any)
+url="https://github.com/nessalkindustries/NessalkOS"
+license=(MIT)
+_one() {
+  local d="${NESSALK_SRC:-${GRAPHITE_SRC:-$startdir/../..}}/store/themes/nessalk-$1"
+  pkgdesc="Nessalk theme: $(sed -n 's/^description *= *"\(.*\)"/\1/p' "$d/colors.toml")"
+  replaces=(graphite-theme-$1); provides=(graphite-theme-$1); conflicts=(graphite-theme-$1)
+  depends=(nessalk-config)
+  install -Dm644 "$d/colors.toml" "$pkgdir/usr/share/nessalk/themes/nessalk-$1/colors.toml"
+}
+package_nessalk-theme-gruvbox() { _one gruvbox; }
+package_nessalk-theme-rosepine() { _one rosepine; }
+package_nessalk-theme-solarized() { _one solarized; }

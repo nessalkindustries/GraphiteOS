@@ -1,9 +1,9 @@
 # Welcome wizard and everyday hardware polish
 
-## Welcome wizard (`graphite-welcome`)
+## Welcome wizard (`nessalk-welcome`)
 
-Open it with `graphite welcome`, `graphite-welcome`, or **Welcome to Graphite** in the app launcher.
-It is a Quickshell window (`~/.config/quickshell/graphite-welcome/shell.qml`) with five steps:
+Open it with `nessalk welcome`, `nessalk-welcome`, or **Welcome to Nessalk** in the app launcher.
+It is a Quickshell window (`~/.config/quickshell/nessalk-welcome/shell.qml`) with five steps:
 
 1. **Welcome**: short intro and key shortcuts, with a **Don't show on next login** checkbox.
 2. **Network & Display**: connection status and a summary of the displays, plus a shortcut to
@@ -11,45 +11,45 @@ It is a Quickshell window (`~/.config/quickshell/graphite-welcome/shell.qml`) wi
 3. **Theme & Look**: live theme preset switcher.
 4. **Hardware & Safety Check**: graphics/Wayland, power profile, Snapper snapshots, printers,
    fingerprint reader and Secure Boot, shown as status pills.
-5. **Apps & Backups**: buttons for Graphite Store (bundles), Graphite Settings and Backups, then Finish.
+5. **Apps & Backups**: buttons for Nessalk Store (bundles), Nessalk Settings and Backups, then Finish.
 
-The window reads everything through `graphite-welcome-backend`, which prints JSON and validates
+The window reads everything through `nessalk-welcome-backend`, which prints JSON and validates
 every argument (exit status 2 for invalid input). It runs commands as argument lists, never through a shell.
 
 ```
-graphite-welcome-backend status --json
-graphite-welcome-backend themes
-graphite-welcome-backend set-theme graphite-nord
-graphite-welcome-backend open-app store|settings|backups|displays|hardware
-graphite-welcome-backend complete [--dont-show-again]
-graphite-welcome-backend reset
+nessalk-welcome-backend status --json
+nessalk-welcome-backend themes
+nessalk-welcome-backend set-theme nessalk-nord
+nessalk-welcome-backend open-app store|settings|backups|displays|hardware
+nessalk-welcome-backend complete [--dont-show-again]
+nessalk-welcome-backend reset
 ```
 
 ### When it opens at login
 
-Hyprland starts `graphite-welcome --autostart` at login (and `/etc/xdg/autostart/graphite-welcome.desktop`
+Hyprland starts `nessalk-welcome --autostart` at login (and `/etc/xdg/autostart/nessalk-welcome.desktop`
 does the same for desktops that read XDG autostart entries). `--autostart` exits quietly when:
 
-- `~/.config/graphite/welcome-done` exists (Finish, or the checkbox, writes it),
+- `~/.config/nessalk/welcome-done` exists (Finish, or the checkbox, writes it),
 - the session is the live ISO,
-- the older guided setup (`graphite-firstboot`) has not finished yet, so two setup windows never stack.
+- the older guided setup (`nessalk-firstboot`) has not finished yet, so two setup windows never stack.
 
-`graphite welcome reset` makes it open again at the next login. Existing users get the wizard files
-through migration `1798200000`, which marks the wizard done for them (they can open it with `graphite welcome`).
+`nessalk welcome reset` makes it open again at the next login. Existing users get the wizard files
+through migration `1798200000`, which marks the wizard done for them (they can open it with `nessalk welcome`).
 
-`graphite welcome` used to be an alias of `graphite firstboot`; the guided setup is still `graphite firstboot`.
+`nessalk welcome` used to be an alias of `nessalk firstboot`; the guided setup is still `nessalk firstboot`.
 
-Backups: Graphite does not ship a separate backups app yet, so the **Backups** button opens Graphite Settings
-(and `graphite-backups` instead once that command exists).
+Backups: Nessalk does not ship a separate backups app yet, so the **Backups** button opens Nessalk Settings
+(and `nessalk-backups` instead once that command exists).
 
-## Hardware (`graphite hardware`)
+## Hardware (`nessalk hardware`)
 
 ```
-graphite hardware status [--json]
-graphite hardware printers status | enable [--dry-run] | discover
-graphite hardware fingerprint status | enroll | verify | list
-graphite hardware secureboot status | setup-plan
-graphite hardware monitors status | apply-dock [--dry-run]
+nessalk hardware status [--json]
+nessalk hardware printers status | enable [--dry-run] | discover
+nessalk hardware fingerprint status | enroll | verify | list
+nessalk hardware secureboot status | setup-plan
+nessalk hardware monitors status | apply-dock [--dry-run]
 ```
 
 - **Printers**: checks CUPS, Avahi (mDNS) and `mdns_minimal` in `/etc/nsswitch.conf`.
@@ -60,7 +60,7 @@ graphite hardware monitors status | apply-dock [--dry-run]
   the interactive `fprintd-enroll` / `fprintd-verify` in a terminal. It reports which PAM files use
   `pam_fprintd` and never edits `/etc/pam.d/`.
 - **Secure Boot**: reads the EFI `SecureBoot` and `SetupMode` variables and `sbctl status`.
-  `setup-plan` only prints the safe steps (Graphite's `graphite secureboot setup --microsoft` signs
+  `setup-plan` only prints the safe steps (Nessalk's `nessalk secureboot setup --microsoft` signs
   GRUB and the kernels, verifies, and enrolls keys last) with warnings. Keys are never created or
   enrolled automatically. See `docs/secure-boot.md`.
 - **Monitors / dock**: `apply-dock` reads `hyprctl monitors all -j` and the lid state
@@ -71,10 +71,10 @@ graphite hardware monitors status | apply-dock [--dry-run]
 
   So unplugging the dock always brings the laptop screen back, even with the lid closed.
 
-`graphite-monitor-hotplug` starts once per session, applies the dock layout, and listens to Hyprland's
+`nessalk-monitor-hotplug` starts once per session, applies the dock layout, and listens to Hyprland's
 event socket for `monitoradded` / `monitorremoved`. After 1.5 s of quiet it runs `apply-dock` again.
 
-Packages added to the base install (`graphite/packages/base.txt`): `cups`, `nss-mdns`, `avahi`,
+Packages added to the base install (`nessalk/packages/base.txt`): `cups`, `nss-mdns`, `avahi`,
 `fprintd`, `sbctl`. Services are not enabled automatically.
 
 ## Testing

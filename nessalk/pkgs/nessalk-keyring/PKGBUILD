@@ -1,0 +1,24 @@
+# shellcheck shell=bash disable=SC2034,SC2154
+# Nessalk repo signing keys for pacman (like archlinux-keyring).
+# Built by tools/build-repo.sh only for signed repos: NESSALK_KEYRING_DIR holds the
+# generated nessalk.gpg / nessalk-trusted / nessalk-revoked (docs/key-rotation.md).
+pkgname=nessalk-keyring
+pkgver=1
+pkgrel=1
+pkgdesc="Nessalk [nessalk] repository signing keys"
+arch=(any)
+url="https://github.com/nessalkindustries/NessalkOS"
+license=(MIT)
+replaces=(graphite-keyring)
+provides=(graphite-keyring)
+conflicts=(graphite-keyring)
+install=nessalk-keyring.install
+
+package() {
+  local d=${NESSALK_KEYRING_DIR:-${GRAPHITE_KEYRING_DIR:?NESSALK_KEYRING_DIR not set}}
+  install -Dm644 -t "$pkgdir/usr/share/pacman/keyrings" "$d/nessalk.gpg" "$d/nessalk-trusted" "$d/nessalk-revoked"
+  # Compatibility symlinks for pre-rename pacman-key --populate graphite
+  ln -s nessalk.gpg "$pkgdir/usr/share/pacman/keyrings/graphite.gpg"
+  ln -s nessalk-trusted "$pkgdir/usr/share/pacman/keyrings/graphite-trusted"
+  ln -s nessalk-revoked "$pkgdir/usr/share/pacman/keyrings/graphite-revoked"
+}

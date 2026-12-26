@@ -1,0 +1,97 @@
+# shellcheck shell=bash disable=SC2034,SC2154
+# Nessalk defaults: CLI, themes, migrations, skel configs, system drop-ins.
+# Never overwrites files owned by other packages (rule: overlay, not replacement).
+pkgname=nessalk-config
+pkgver=0.3.0
+pkgrel=44
+pkgdesc="Nessalk defaults: CLI, themes, user config skeleton, system drop-ins"
+arch=(any)
+url="https://github.com/nessalkindustries/NessalkOS"
+license=(MIT OFL-1.1)
+depends=(bash curl python sudo nftables zram-generator power-profiles-daemon
+         snapper snap-pac grub-btrfs inotify-tools pacman-contrib reflector
+         fwupd arch-audit)
+backup=(etc/nessalk/nftables.conf etc/systemd/zram-generator.conf
+        etc/sysctl.d/90-nessalk.conf etc/sddm.conf.d/10-nessalk.conf)
+replaces=(graphite-config)
+provides=(graphite-config)
+conflicts=(graphite-config)
+install=nessalk-config.install
+
+package() {
+  local src=${NESSALK_SRC:-${GRAPHITE_SRC:-$startdir/../..}}
+  local share="$pkgdir/usr/share/nessalk"
+  install -d "$share" "$pkgdir/usr/bin"
+  cp -r "$src"/{bin,migrations,themes,templates,install,store} "$share/"
+  install -m644 "$src/VERSION" "$share/VERSION"
+  install -m755 "$src/install.sh" "$share/install.sh"
+  local f
+  for f in "$src"/bin/*; do
+    local b; b=$(basename "$f")
+    ln -s "/usr/share/nessalk/bin/$b" "$pkgdir/usr/bin/$b"
+    # Compatibility symlink for pre-rename graphite / graphite-* CLI invocations
+    if [[ $b == nessalk ]]; then
+      ln -s "$b" "$pkgdir/usr/bin/graphite"
+    elif [[ $b == nessalk-* ]]; then
+      ln -s "$b" "$pkgdir/usr/bin/graphite-${b#nessalk-}"
+    fi
+  done
+  # user configs: new users get them via /etc/skel
+  install -d "$pkgdir/etc/skel/.config"
+  cp -r "$src"/config/. "$pkgdir/etc/skel/.config/"
+  # launcher declutter: per-user NoDisplay overrides (pacman never touches ~/.local)
+  install -Dm644 -t "$pkgdir/etc/skel/.local/share/applications" "$src"/local-apps/*.desktop
+  # notification daemon by D-Bus activation: the Quickshell bar, mako only for the Waybar opt-out
+  install -Dm644 -t "$pkgdir/etc/skel/.local/share/dbus-1/services" "$src"/dbus-services/*.service
+  # assets
+  install -Dm644 -t "$pkgdir/usr/share/backgrounds/nessalk" "$src"/assets/backgrounds/*
+  # NessalkOS logo: os-release LOGO=nessalkos, launcher/bar icon, pixmap
+  install -Dm644 "$src/assets/branding/nessalkos.svg" "$pkgdir/usr/share/icons/hicolor/scalable/apps/nessalkos.svg"
+  install -Dm644 "$src/assets/branding/nessalkos.svg" "$pkgdir/usr/share/pixmaps/nessalkos.svg"
+  # light-theme variant (dark mark) for the bar/agent header on light backgrounds
+  install -Dm644 "$src/assets/branding/nessalkos-light.svg" "$pkgdir/usr/share/icons/hicolor/scalable/apps/nessalkos-light.svg"
+  install -Dm644 "$src/assets/branding/nessalkos-256.png" "$pkgdir/usr/share/pixmaps/nessalkos.png"
+  for f in 16 24 32 48 64 128 256 512; do
+    install -Dm644 "$src/assets/branding/nessalkos-$f.png" "$pkgdir/usr/share/icons/hicolor/${f}x$f/apps/nessalkos.png"
+  done
+  install -Dm644 -t "$share/branding" "$src"/assets/branding/nessalkos-{lockup,wordmark}.png "$src/assets/branding/grub-background.png"
+  # Nessalk OS wordmark font (Chakra Petch Bold, SIL OFL 1.1): branding titles only
+  install -Dm644 "$src/assets/fonts/ChakraPetch-Bold.ttf" "$pkgdir/usr/share/fonts/nessalk/ChakraPetch-Bold.ttf"
+  install -Dm644 "$src/assets/fonts/OFL-ChakraPetch.txt" "$pkgdir/usr/share/licenses/$pkgname/OFL-ChakraPetch.txt"
+  install -Dm644 "$src/assets/fastfetch/logo.txt" "$share/fastfetch/logo.txt"
+  # Nessalk Store: curated app catalog + launcher entry (store window: /etc/skel/.config/quickshell/nessalk-store)
+  install -Dm644 "$src/assets/store/catalog.json" "$share/assets/store/catalog.json"
+  install -Dm644 "$src/assets/store/nessalk-store.desktop" "$pkgdir/usr/share/applications/nessalk-store.desktop"
+  # Welcome wizard: launcher entry + XDG autostart (login; skips when ~/.config/nessalk/welcome-done exists)
+  install -Dm644 "$src/assets/applications/nessalk-welcome.desktop" "$pkgdir/usr/share/applications/nessalk-welcome.desktop"
+  install -Dm644 "$src/assets/autostart/nessalk-welcome.desktop" "$pkgdir/etc/xdg/autostart/nessalk-welcome.desktop"
+  install -Dm644 -t "$pkgdir/usr/share/plymouth/themes/nessalk" "$src"/assets/plymouth/nessalk/*
+  install -d "$pkgdir/usr/share/sddm/themes/nessalk"
+  cp -r "$src"/assets/sddm-theme/. "$pkgdir/usr/share/sddm/themes/nessalk/"
+  # system drop-ins (files no other package owns)
+  install -Dm644 "$src/system/etc/sddm.conf.d/10-nessalk.conf" "$pkgdir/etc/sddm.conf.d/10-nessalk.conf"
+  install -Dm644 "$src/system/etc/sysctl.d/90-nessalk.conf" "$pkgdir/etc/sysctl.d/90-nessalk.conf"
+  install -Dm644 "$src/system/etc/systemd/zram-generator.conf" "$pkgdir/etc/systemd/zram-generator.conf"
+  install -Dm440 "$src/system/etc/sudoers.d/10-nessalk-wheel" "$pkgdir/etc/sudoers.d/10-nessalk-wheel"
+  install -Dm644 "$src/system/etc/nessalk/nftables.conf" "$pkgdir/etc/nessalk/nftables.conf"
+  install -Dm644 "$src/system/usr/lib/systemd/system/nessalk-firewall.service" \
+    "$pkgdir/usr/lib/systemd/system/nessalk-firewall.service"
+  install -Dm644 "$src/system/usr/lib/systemd/system/nessalk-boot-check.service" \
+    "$pkgdir/usr/lib/systemd/system/nessalk-boot-check.service"
+  # encrypted backups: daily user timer (enabled per user from Settings > Backups or 'nessalk backup schedule enable')
+  install -Dm644 -t "$pkgdir/usr/lib/systemd/user" "$src/assets/systemd/user/nessalk-backup.service" \
+    "$src/assets/systemd/user/nessalk-backup.timer"
+  # Hyprland always sources these; empty until 'nessalk power setup' finds an NVIDIA GPU + driver
+  install -d "$pkgdir/etc/nessalk"
+  echo "# Nessalk: no NVIDIA settings for this machine (generated by 'nessalk power setup')" > "$pkgdir/etc/nessalk/hypr-nvidia.conf"
+  echo "-- Nessalk: no NVIDIA settings for this machine (generated by 'nessalk power setup')" > "$pkgdir/etc/nessalk/hypr-nvidia.lua"
+  chmod 644 "$pkgdir/etc/nessalk/hypr-nvidia.conf" "$pkgdir/etc/nessalk/hypr-nvidia.lua"
+  install -Dm644 "$src/system/nessalk-release" "$pkgdir/usr/lib/nessalk-release"
+  # one shared protected-package list (nessalk-agent, its helper, nessalk doctor/update)
+  install -Dm644 "$src/system/usr/share/nessalk/protected-packages" "$share/protected-packages"
+  install -Dm644 "$src/system/usr/lib/tmpfiles.d/00-nessalk-os-release.conf" \
+    "$pkgdir/usr/lib/tmpfiles.d/00-nessalk-os-release.conf"
+  find "$share" "$pkgdir/etc/skel" -type f -name '*.sh' -exec chmod 755 {} +
+  chmod 755 "$share"/bin/* "$share/install.sh"
+  chmod 750 "$pkgdir/etc/sudoers.d"
+}

@@ -13,22 +13,22 @@ T=$R/tools/arch-chroot-build.sh
 check "arch-chroot-build.sh and build-repo.sh pass bash -n" 'bash -n "$T" && bash -n "$R/tools/build-repo.sh"'
 check "help works without root or a chroot" 'bash "$T" --help | grep -q "setup"'
 check "unknown command is rejected" '! bash "$T" bogus >/dev/null 2>&1'
-check "build refuses to run before setup" 'GRAPHITE_CHROOT=$(mktemp -d) bash "$T" build 2>&1 | grep -q "run .* setup"'
+check "build refuses to run before setup" 'NESSALK_CHROOT=$(mktemp -d) bash "$T" build 2>&1 | grep -q "run .* setup"'
 check "chroot uses a private mount namespace (host mounts never persist)" 'grep -q "unshare --mount --pid --fork --propagation private" "$T"'
-check "build-repo.sh honours GRAPHITE_PKGS" 'grep -q "GRAPHITE_PKGS" "$R/tools/build-repo.sh"'
-check "builds are unsigned: the tool never references GNUPGHOME or a signing key" '! grep -qE "GNUPGHOME|GRAPHITE_SIGN_KEY|gpg " "$T"'
+check "build-repo.sh honours NESSALK_PKGS" 'grep -q "NESSALK_PKGS" "$R/tools/build-repo.sh"'
+check "builds are unsigned: the tool never references GNUPGHOME or a signing key" '! grep -qE "GNUPGHOME|NESSALK_SIGN_KEY|gpg " "$T"'
 
-CH=${GRAPHITE_CHROOT:-/workspace/archroot-build}
+CH=${NESSALK_CHROOT:-/workspace/archroot-build}
 if [ -x "$CH/root.x86_64/usr/bin/makepkg" ] && sudo -n true 2>/dev/null; then
   O1=$(mktemp -d); O2=$(mktemp -d); trap 'rm -rf "$O1" "$O2"' EXIT
-  pv=$(sed -n 's/^pkgver=//p' "$R/graphite/pkgs/graphite-config/PKGBUILD"); pr=$(sed -n 's/^pkgrel=//p' "$R/graphite/pkgs/graphite-config/PKGBUILD")
-  (cd "$R" && GRAPHITE_PKGS=graphite-config GRAPHITE_CHROOT=$CH bash "$T" build "$O1" >/dev/null 2>&1); RC=$?
-  PKG=$O1/graphite-config-$pv-$pr-any.pkg.tar.zst
-  check "real makepkg build: graphite-config-$pv-$pr is produced (GRAPHITE_PKGS selects only it)" '[ $RC = 0 ] && [ -s "$PKG" ] && [ "$(ls "$O1"/*.pkg.tar.zst | wc -l)" = 1 ]'
-  check "built package has the expected .PKGINFO and files" 'tar --zstd -xOf "$PKG" .PKGINFO | grep -q "^pkgname = graphite-config" && tar --zstd -tf "$PKG" | grep -q "^usr/share/graphite/bin/graphite$"'
-  check "built repo db lists the package" 'tar --zstd -tf "$O1/graphite.db.tar.zst" | grep -q "^graphite-config-$pv-$pr/"'
-  (cd "$R" && GRAPHITE_PKGS=graphite-config GRAPHITE_CHROOT=$CH bash "$T" build "$O2" >/dev/null 2>&1)
-  check "second build is byte-identical (reproducible)" 'cmp -s "$PKG" "$O2/graphite-config-$pv-$pr-any.pkg.tar.zst"'
+  pv=$(sed -n 's/^pkgver=//p' "$R/nessalk/pkgs/nessalk-config/PKGBUILD"); pr=$(sed -n 's/^pkgrel=//p' "$R/nessalk/pkgs/nessalk-config/PKGBUILD")
+  (cd "$R" && NESSALK_PKGS=nessalk-config NESSALK_CHROOT=$CH bash "$T" build "$O1" >/dev/null 2>&1); RC=$?
+  PKG=$O1/nessalk-config-$pv-$pr-any.pkg.tar.zst
+  check "real makepkg build: nessalk-config-$pv-$pr is produced (NESSALK_PKGS selects only it)" '[ $RC = 0 ] && [ -s "$PKG" ] && [ "$(ls "$O1"/*.pkg.tar.zst | wc -l)" = 1 ]'
+  check "built package has the expected .PKGINFO and files" 'tar --zstd -xOf "$PKG" .PKGINFO | grep -q "^pkgname = nessalk-config" && tar --zstd -tf "$PKG" | grep -q "^usr/share/nessalk/bin/nessalk$"'
+  check "built repo db lists the package" 'tar --zstd -tf "$O1/nessalk.db.tar.zst" | grep -q "^nessalk-config-$pv-$pr/"'
+  (cd "$R" && NESSALK_PKGS=nessalk-config NESSALK_CHROOT=$CH bash "$T" build "$O2" >/dev/null 2>&1)
+  check "second build is byte-identical (reproducible)" 'cmp -s "$PKG" "$O2/nessalk-config-$pv-$pr-any.pkg.tar.zst"'
 else
   echo "skip real makepkg build (no Arch chroot at $CH, or sudo -n unavailable): run tools/arch-chroot-build.sh setup"; skips=1
 fi

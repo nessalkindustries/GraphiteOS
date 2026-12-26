@@ -1,0 +1,16 @@
+[Unit]
+Description=Nessalk post-update boot health check
+Documentation=https://github.com/nessalkindustries/NessalkOS/blob/main/docs/recovery.md
+# Run once the system is fully up, so failed units and services are meaningful.
+After=multi-user.target
+ConditionPathExists=/usr/bin/nessalk-boot-check
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/nessalk-boot-check check
+RemainAfterExit=yes
+# Never blocks or fails the boot: problems are recorded in /var/lib/nessalk/update-state and the journal.
+SuccessExitStatus=0 1
+
+[Install]
+WantedBy=multi-user.target

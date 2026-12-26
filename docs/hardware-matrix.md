@@ -1,6 +1,6 @@
 # Hardware testing matrix
 
-Status of GraphiteOS on real hardware. **Everything is unverified until a named test on that hardware
+Status of NessalkOS on real hardware. **Everything is unverified until a named test on that hardware
 passed**, and the row then cites it. "vm-only" means it passed in the QEMU harness, which says nothing
 about real devices. Release stage: **ALPHA** until Mathias's physical PC test passes
 (docs/hardware-test-checklist.md).
@@ -30,7 +30,7 @@ Checked by tests/hw-matrix-check.sh.
 | Network | Bluetooth pairing and audio | unverified | |
 | Audio | Built-in speakers, headphones, HDMI audio (PipeWire) | unverified | VM audio smoke only |
 | Input | Touchpad gestures, external mouse and keyboard | unverified | |
-| Agent | Local model on CPU (graphite-agent) | vm-only | agent smoke in the harness |
+| Agent | Local model on CPU (nessalk-agent) | vm-only | agent smoke in the harness |
 | Firmware | fwupd firmware updates | unverified | |
 
 When a row passes on real hardware, change it to `verified` and fill Evidence, for example

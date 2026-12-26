@@ -1,5 +1,5 @@
-Welcome to the Graphite live system.
+Welcome to the Nessalk live system.
 
-Install Graphite to disk:   the "Install Graphite" window, or: sudo graphite-iso-install
-Graphite command center:    graphite help
+Install Nessalk to disk:   the "Install Nessalk" window, or: sudo nessalk-iso-install
+Nessalk command center:    nessalk help
 Wi-Fi: iwctl  ·  Arch install guide: Installation_guide

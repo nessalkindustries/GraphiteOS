@@ -1,8 +1,8 @@
 # Reproducible ISO build + checksums. Manual trigger only (Actions tab -> "Build ISO" -> Run workflow):
 # no push/PR/schedule triggers, so it never runs (or costs minutes) on its own.
 # Builds unsigned: the repo signing key never leaves the maintainer's machine (docs/package-repo.md).
-# To sign a CI build: download the graphite-checksums artifact and run
-#   GRAPHITE_SIGN_KEY=<fingerprint> tools/sign-checksums.sh SHA256SUMS      (docs/verify-iso.md)
+# To sign a CI build: download the nessalk-checksums artifact and run
+#   NESSALK_SIGN_KEY=<fingerprint> tools/sign-checksums.sh SHA256SUMS      (docs/verify-iso.md)
 # Output: workflow artifacts (ISO + SHA256SUMS + build-info + package list) and the checksums in
 # the run summary. Nothing is published as a GitHub release.
 name: Build ISO
@@ -52,7 +52,7 @@ jobs:
           [[ -z $EXP || $EXP =~ ^[0-9a-f]{64}$ ]] || { echo "::error::expected_sha256 must be 64 hex chars"; exit 1; }
       - name: Build (pinned container image, archiso, snapshot; SOURCE_DATE_EPOCH = commit time)
         env:
-          GRAPHITE_SNAPSHOT: ${{ inputs.snapshot }}
+          NESSALK_SNAPSHOT: ${{ inputs.snapshot }}
           NVIDIA: ${{ inputs.nvidia }}
         run: |
           sudo apt-get install -y podman >/dev/null 2>&1 || true
@@ -67,7 +67,7 @@ jobs:
           iso=$(find . -maxdepth 1 -name '*.iso' -printf '%T@ %f\n' | sort -nr | head -1 | cut -d' ' -f2)
           sudo chown -R "$(id -u)" .
           sha256sum "$iso" > SHA256SUMS
-          (cd graphite-repo && sha256sum -- *.pkg.tar.zst) | sed 's|  |  graphite-repo/|' >> SHA256SUMS
+          (cd nessalk-repo && sha256sum -- *.pkg.tar.zst) | sed 's|  |  nessalk-repo/|' >> SHA256SUMS
           sha=$(sha256sum "$iso" | cut -d' ' -f1)
           {
             echo "## $iso"
@@ -82,7 +82,7 @@ jobs:
           echo "iso=$iso" >> "$GITHUB_OUTPUT"
       - uses: actions/upload-artifact@v4
         with:
-          name: graphite-checksums
+          name: nessalk-checksums
           path: |
             out/SHA256SUMS
             out/SHA256SUMS.asc
@@ -93,7 +93,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: inputs.upload_iso
         with:
-          name: graphite-iso
+          name: nessalk-iso
           path: out/${{ steps.sums.outputs.iso }}
           compression-level: 0
           retention-days: 3

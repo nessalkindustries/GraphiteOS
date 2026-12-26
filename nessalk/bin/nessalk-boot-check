@@ -1,0 +1,219 @@
+#!/usr/bin/env bash
+# Nessalk boot health check and boot status.
+#
+#   nessalk-boot-check            run by nessalk-boot-check.service after multi-user.target:
+#                                  count this boot, and if an update is waiting to be verified
+#                                  (status=pending), mark it verified or failed
+#   nessalk-boot-check status     print the boot status (nessalk boot-status); read-only
+#
+# Update state (/var/lib/nessalk/update-state, written by 'nessalk update' and by this check):
+#   pre_snapshot=<N>      the Snapper pre-update snapshot (empty if there was none)
+#   timestamp=<ISO date>  when the update finished
+#   target_kernel=<ver>   newest kernel modules installed when the update finished
+#   status=pending|verified|failed|rolled-back
+#   boot_attempts=<n>     boots since the update finished
+#   boot_id=<id>          boot that last counted an attempt / ran the check
+#   reason=<text>         why it failed
+#
+# Test overrides (never set on an installed system): NESSALK_UPDATE_STATE, NESSALK_CMDLINE,
+# NESSALK_MOUNTINFO, NESSALK_BOOT_ID_FILE.
+set -uo pipefail
+
+STATE=${NESSALK_UPDATE_STATE:-/var/lib/nessalk/update-state}
+CMDLINE_FILE=${NESSALK_CMDLINE:-/proc/cmdline}
+MOUNTINFO=${NESSALK_MOUNTINFO:-/proc/self/mountinfo}
+BOOT_ID_FILE=${NESSALK_BOOT_ID_FILE:-/proc/sys/kernel/random/boot_id}
+TAG=nessalk-boot-check
+
+log() {  # journal when run by systemd / as root with logger; always stderr
+  if command -v systemd-cat >/dev/null 2>&1 && [[ -n ${JOURNAL_STREAM:-} || $EUID -eq 0 ]]; then
+    printf '%s\n' "$*" | systemd-cat -t "$TAG" -p "${LOG_PRIO:-info}" 2>/dev/null || true
+  fi
+  printf '%s: %s\n' "$TAG" "$*" >&2
+}
+
+state_get() { [[ -r $STATE ]] && sed -n "s/^$1=//p" "$STATE" | tail -1; return 0; }
+
+# Rewrite the state file atomically, keeping every key and replacing the given key=value pairs.
+state_set() {
+  local dir tmp line key kv
+  dir=$(dirname "$STATE")
+  mkdir -p "$dir" 2>/dev/null || return 1
+  tmp=$(mktemp "$dir/.update-state.XXXXXX" 2>/dev/null) || return 1
+  declare -A new=()
+  local -a order=(pre_snapshot timestamp target_kernel status boot_attempts boot_id reason checked)
+  for kv in "$@"; do new[${kv%%=*}]=${kv#*=}; done
+  if [[ -r $STATE ]]; then
+    while IFS= read -r line; do
+      [[ $line == *=* ]] || continue
+      key=${line%%=*}
+      [[ -v new[$key] ]] && continue
+      new[$key]=${line#*=}
+      [[ " ${order[*]} " == *" $key "* ]] || order+=("$key")
+    done < "$STATE"
+  fi
+  for key in "${order[@]}"; do
+    [[ -v new[$key] ]] && printf '%s=%s\n' "$key" "${new[$key]}"
+  done > "$tmp"
+  chmod 644 "$tmp" 2>/dev/null || true
+  mv -f "$tmp" "$STATE"
+}
+
+boot_id() { cat "$BOOT_ID_FILE" 2>/dev/null || echo unknown; }
+
+# Prints the snapshot number when this boot runs a Snapper snapshot (GRUB snapshot submenu),
+# nothing otherwise. grub-btrfs passes rootflags=...subvol="@snapshots/<N>/snapshot".
+booted_snapshot() {
+  local cmd root
+  cmd=$(cat "$CMDLINE_FILE" 2>/dev/null || true)
+  if [[ $cmd =~ @snapshots/([0-9]+)/snapshot ]]; then echo "${BASH_REMATCH[1]}"; return 0; fi
+  # fallback: the root mount's subvolume path (overlay: the lower layer is hidden, cmdline is primary)
+  root=$(awk '$5 == "/" { print $4; exit }' "$MOUNTINFO" 2>/dev/null)
+  if [[ ${root:-} =~ ^/?@snapshots/([0-9]+)/snapshot ]]; then echo "${BASH_REMATCH[1]}"; return 0; fi
+  return 1
+}
+
+# Prints the root mount options (4th field of the mountinfo line for /).
+root_opts() { awk '$5 == "/" { o = $6 } END { print o }' "$MOUNTINFO" 2>/dev/null; }
+root_fstype() { awk '$5 == "/" { for (i = 6; i <= NF; i++) if ($i == "-") { print $(i+1); exit } }' "$MOUNTINFO" 2>/dev/null; }
+
+# 0 if / is writable. On the overlay of a booted snapshot / is writable (tmpfs upper layer),
+# which is why a snapshot boot is detected separately.
+root_writable() {
+  local opts fs probe
+  opts=$(root_opts)
+  [[ -n $opts ]] || return 1
+  [[ ,$opts, == *,rw,* ]] || return 1
+  fs=$(root_fstype)
+  if [[ $fs == btrfs ]] && command -v btrfs >/dev/null 2>&1; then
+    [[ $(btrfs property get / ro 2>/dev/null) == *ro=true* ]] && return 1
+  fi
+  if [[ $EUID -eq 0 && -z ${NESSALK_SKIP_WRITE_PROBE:-} ]]; then
+    probe=$(mktemp /.nessalk-boot-check.XXXXXX 2>/dev/null) || return 1
+    rm -f "$probe"
+  fi
+  return 0
+}
+
+have_systemd() { command -v systemctl >/dev/null 2>&1 && [[ -d ${NESSALK_SYSTEMD_RUNTIME:-/run/systemd/system} ]]; }
+
+# Prints problems, one per line; returns 1 if the boot is unhealthy.
+health_problems() {
+  local bad=0 u failed snap
+  snap=$(booted_snapshot) && { echo "booted into snapshot #${snap:-?} from the GRUB snapshot menu (temporary, not the installed root)"; bad=1; }
+  root_writable || { echo "the root filesystem / is read-only"; bad=1; }
+  if have_systemd; then
+    for u in systemd-journald.service dbus.service; do
+      systemctl is-active --quiet "$u" || { echo "$u is not active"; bad=1; }
+    done
+    command -v journalctl >/dev/null 2>&1 && ! journalctl -b -n 1 --no-pager >/dev/null 2>&1 \
+      && { echo "the system journal cannot be read"; bad=1; }
+    systemctl is-active --quiet NetworkManager.service \
+      || systemctl is-active --quiet systemd-networkd.service \
+      || { echo "no network manager is active (NetworkManager / systemd-networkd)"; bad=1; }
+    failed=$(systemctl --failed --no-legend --plain 2>/dev/null | awk '{ print $1 }' | grep -vx "$TAG.service" | tr '\n' ' ')
+    [[ -n ${failed// /} ]] && { echo "failed systemd unit(s): ${failed% }"; bad=1; }
+  fi
+  return $bad
+}
+
+recovery_text() {  # recovery_text PRE_SNAPSHOT BOOTED_SNAPSHOT
+  local pre=$1 snap=$2
+  if [[ -n $snap ]]; then
+    echo "You are running snapshot #${snap}, which is temporary: changes are lost on reboot."
+    echo "To make it permanent:  sudo nessalk rollback ${snap}   then reboot."
+    if [[ -n $pre && $pre != "$snap" ]]; then
+      echo "The pre-update snapshot of the last update is #${pre}."
+    fi
+  elif [[ -n $pre ]]; then
+    echo "To go back to before the last update:  nessalk rollback ${pre}   then reboot."
+    echo "If the system does not boot far enough for that, pick snapshot #${pre} in the GRUB 'snapshots' submenu,"
+    echo "then run  sudo nessalk rollback ${pre}  and reboot."
+  else
+    echo "There is no pre-update snapshot recorded for the last update. See docs/recovery.md (live ISO rescue)."
+  fi
+}
+
+run_check() {
+  local status pre attempts id problems snap
+  id=$(boot_id)
+  snap=$(booted_snapshot) || snap=""
+  if [[ ! -e $STATE ]]; then
+    if [[ -n $snap ]]; then
+      LOG_PRIO=warning log "booted into snapshot #${snap} from GRUB (temporary). Make it permanent: sudo nessalk rollback ${snap}"
+    else
+      log "no update waiting to be verified"
+    fi
+    return 0
+  fi
+  status=$(state_get status); pre=$(state_get pre_snapshot); attempts=$(state_get boot_attempts)
+  [[ $attempts =~ ^[0-9]+$ ]] || attempts=0
+  # count each boot once
+  if [[ $(state_get boot_id) != "$id" ]]; then
+    attempts=$((attempts + 1))
+    state_set "boot_attempts=$attempts" "boot_id=$id" || log "could not write $STATE"
+  fi
+  if [[ $status != pending ]]; then
+    if [[ -n $snap ]]; then
+      LOG_PRIO=warning log "booted into snapshot #${snap} from GRUB (temporary). Make it permanent: sudo nessalk rollback ${snap}"
+    else
+      log "last update status: ${status:-unknown}; nothing to verify"
+    fi
+    return 0
+  fi
+  if problems=$(health_problems); then
+    state_set status=verified reason= "checked=$(date -Is)" || log "could not write $STATE"
+    log "update verified: this boot is healthy (pre-update snapshot #${pre:-none})"
+  else
+    state_set status=failed "reason=$(tr '\n' ';' <<<"$problems" | sed 's/;$//; s/;/; /g')" "checked=$(date -Is)" \
+      || log "could not write $STATE"
+    LOG_PRIO=err log "update NOT verified after boot $attempts:"
+    while IFS= read -r line; do LOG_PRIO=err log "  - $line"; done <<<"$problems"
+    while IFS= read -r line; do LOG_PRIO=err log "$line"; done < <(recovery_text "$pre" "$snap")
+    if command -v wall >/dev/null 2>&1 && [[ -z ${NESSALK_NO_WALL:-} ]]; then
+      { echo "Nessalk: the last update did not boot healthy."; recovery_text "$pre" "$snap"; } | wall -n 2>/dev/null || true
+    fi
+  fi
+  return 0
+}
+
+print_status() {
+  local snap status pre attempts opts fstype problems
+  snap=$(booted_snapshot) || snap=""
+  opts=$(root_opts); fstype=$(root_fstype)
+  if [[ -n $snap ]]; then
+    echo "boot:            snapshot #${snap} (booted from the GRUB snapshot menu)"
+    echo "                 This snapshot boot is temporary. To make it permanent: sudo nessalk rollback ${snap}   then reboot"
+  elif [[ $fstype == overlay ]]; then
+    echo "boot:            overlay root (live ISO or snapshot overlay)"
+  else
+    root=$(awk '$5 == "/" { print $4; exit }' "$MOUNTINFO" 2>/dev/null)
+    echo "boot:            installed root${root:+ (subvolume ${root#/})}"
+  fi
+  if root_writable; then echo "root writable:   yes"; else echo "root writable:   NO (read-only${opts:+, options $opts})"; fi
+  if [[ ! -e $STATE ]]; then
+    echo "last update:     no update recorded yet"
+  else
+    status=$(state_get status); pre=$(state_get pre_snapshot); attempts=$(state_get boot_attempts)
+    echo "last update:     ${status:-unknown}${attempts:+ (boot attempts since: $attempts)}, finished $(state_get timestamp)"
+    [[ -n $pre ]] && echo "undo snapshot:   #$pre" || echo "undo snapshot:   none recorded"
+    [[ $(state_get status) == failed && -n $(state_get reason) ]] && echo "failure reason:  $(state_get reason)"
+    case $status in
+      pending) echo "                 the next boot's health check (nessalk-boot-check) will mark it verified or failed" ;;
+      failed)  recovery_text "$pre" "$snap" | sed 's/^/                 /' ;;
+    esac
+  fi
+  if [[ -z $snap ]] && problems=$(health_problems); then
+    echo "health now:      ok"
+  else
+    echo "health now:      problems:"
+    health_problems | sed 's/^/  - /'
+  fi
+  return 0
+}
+
+case ${1:-check} in
+  check) run_check ;;
+  status) print_status ;;
+  *) echo "usage: nessalk-boot-check [check|status]" >&2; exit 1 ;;
+esac

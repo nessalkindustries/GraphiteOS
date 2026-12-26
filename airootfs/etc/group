@@ -1,7 +1,7 @@
 root:x:0:root
-wheel:x:998:graphite
-video:x:986:graphite
-input:x:994:graphite
-gamemode:x:960:graphite
+wheel:x:998:nessalk
+video:x:986:nessalk
+input:x:994:nessalk
+gamemode:x:960:nessalk
 docker:x:961:
-graphite:x:1000:
+nessalk:x:1000:

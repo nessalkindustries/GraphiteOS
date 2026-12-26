@@ -23,7 +23,7 @@ SOURCE_TESTS = (
 )
 SKIP = re.compile(r'^\s*skip(?:ped)?\b', re.I | re.M)
 PASS = re.compile(r'^\d\d:\d\d:\d\d RESULT: PASS \(all-done=True, failures=0\)\s*$', re.M)
-TIMING = re.compile(r'GRAPHITE-INSTALL-TIMING: method=(\w+) total=(\d+)s steps[^\r\n]*')
+TIMING = re.compile(r'(?:NESSALK|GRAPHITE)-INSTALL-TIMING: method=(\w+) total=(\d+)s steps[^\r\n]*')
 
 
 def digest(path):
@@ -60,7 +60,7 @@ def report(output, data):
     print(json.dumps(data, indent=2), flush=True)
     if os.environ.get('GITHUB_STEP_SUMMARY'):
         with open(os.environ['GITHUB_STEP_SUMMARY'], 'a') as f:
-            f.write('### Graphite validation\n\n```json\n' + json.dumps(data, indent=2) + '\n```\n')
+            f.write('### Nessalk validation\n\n```json\n' + json.dumps(data, indent=2) + '\n```\n')
 
 
 def source(root, output):
@@ -109,6 +109,8 @@ def vm(root, output, work, version, method, mode):
             if not Path(path).is_file():
                 raise RuntimeError('Missing firmware: ' + path)
         sha, size = ISOS[version]
+        # Historical pre-rename ISOs (2026.12.12 / 2026.12.14) are hosted under their original filenames
+        # on download.graphiteos.org until a NessalkOS ISO is published on download.nessalkos.org.
         iso = work / f'graphite-{version}-x86_64.iso'
         subprocess.run(['curl', '--fail', '--silent', '--show-error', '--location', '--proto', '=https',
                         '--proto-redir', '=https', '--max-time', '1800', '--output', str(iso),
@@ -119,7 +121,7 @@ def vm(root, output, work, version, method, mode):
             raise RuntimeError('ISO size or SHA-256 mismatch; refusing to boot')
         harness = work / 'harness'
         env = os.environ.copy()
-        env['GRAPHITE_HARNESS_OUT'] = str(harness)
+        env['NESSALK_HARNESS_OUT'] = str(harness)
         # No overlay, test package injection, or private test repository. Test the public ISO itself.
         cmd = [sys.executable, str(root / 'tests/qemu-install.py'), str(iso), '--profile', data['profile'],
                '--install-method', method]

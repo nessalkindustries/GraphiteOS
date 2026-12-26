@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Compare two Graphite ISO builds file by file (docs/reproducible-builds.md), without diffoscope's
+# Compare two Nessalk ISO builds file by file (docs/reproducible-builds.md), without diffoscope's
 # RAM appetite: extract both ISOs (bsdtar), unpack each airootfs.sfs (unsquashfs), hash every file
 # (path, type, mode, size, sha256; mtimes are not compared, SOURCE_DATE_EPOCH pins those) and list
 # what differs. Also compares the recorded package lists and build-info.txt when they sit next to

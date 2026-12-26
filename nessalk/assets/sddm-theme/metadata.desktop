@@ -1,0 +1,8 @@
+[SddmGreeterTheme]
+Name=Nessalk
+Description=Nessalk dark theme with teal accent
+Type=sddm-theme
+Version=0.3
+MainScript=Main.qml
+Theme-API=2.0
+QtVersion=6

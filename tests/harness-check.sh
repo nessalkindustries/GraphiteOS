@@ -148,8 +148,8 @@ expect_eq(iso_after.iso, "/path/to/last-good.iso", "ISO after flags is accepted"
 
 # --packages needs a real file
 td = tempfile.TemporaryDirectory()
-pkg1 = os.path.join(td.name, "graphite-config-0.3.0-31-any.pkg.tar.zst")
-pkg2 = os.path.join(td.name, "graphite-agent-0.6.1-1-x86_64.pkg.tar.zst")
+pkg1 = os.path.join(td.name, "nessalk-config-0.3.0-31-any.pkg.tar.zst")
+pkg2 = os.path.join(td.name, "nessalk-agent-0.6.1-1-x86_64.pkg.tar.zst")
 open(pkg1, "wb").write(b"pkg-one")
 open(pkg2, "wb").write(b"pkg-two")
 open(pkg1 + ".sig", "wb").write(b"sig-one")
@@ -211,7 +211,7 @@ expect(
     and "SELFTEST_MODE" not in selftest_prefix("desktop", ["all"], [pkg1], "http://10.0.2.2:8765"),
     "selftest_prefix with packages on desktop only sets inject host",
 )
-expect_eq(smoke_prefix(["core", "desktop", "repo"]), "GRAPHITE_SMOKE_GROUPS=desktop\n", "smoke_prefix default quick")
+expect_eq(smoke_prefix(["core", "desktop", "repo"]), "NESSALK_SMOKE_GROUPS=desktop\n", "smoke_prefix default quick")
 
 # --- apply_script_prefix: #! stays on line 1 (q1 regression) ----------------
 selftest_src = Path("tests/selftest.sh").read_text()
@@ -227,8 +227,8 @@ expect(apply_script_prefix(selftest_src, "") is selftest_src or apply_script_pre
 host = "http://10.0.2.2:8765"
 smoke_hosted = smoke_src.replace("@HOST@", host)
 expect(apply_script_prefix(smoke_hosted, smoke_prefix(["all"])) == smoke_hosted, "desktop smoke serve is byte-identical after @HOST@ replace")
-auto_hosted = auto_src.replace("@HOST@", host).replace("${GRAPHITE_TEST_PROFILE:-desktop}", "desktop")
-expect(auto_hosted.startswith("#!") and auto_hosted == auto_src.replace("@HOST@", host).replace("${GRAPHITE_TEST_PROFILE:-desktop}", "desktop"), "desktop autoinstall starts with #! and is the usual @HOST@/@profile replace only")
+auto_hosted = auto_src.replace("@HOST@", host).replace("${NESSALK_TEST_PROFILE:-desktop}", "desktop")
+expect(auto_hosted.startswith("#!") and auto_hosted == auto_src.replace("@HOST@", host).replace("${NESSALK_TEST_PROFILE:-desktop}", "desktop"), "desktop autoinstall starts with #! and is the usual @HOST@/@profile replace only")
 
 # Quick + packages: assignments after the shebang, file still starts with #!.
 qp = selftest_prefix("quick", ["core", "desktop", "repo"], [pkg1], host)
@@ -250,11 +250,11 @@ expect(qs.endswith(selftest_src[body_start:]), "quick selftest body after the sh
 sp = smoke_prefix(["core", "desktop", "repo"])
 ss = apply_script_prefix(smoke_hosted, sp)
 expect(ss.startswith("#!") and ss.splitlines()[0] == smoke_hosted.splitlines()[0], "quick served smoke starts with its original shebang")
-expect(ss.splitlines()[1] == "GRAPHITE_SMOKE_GROUPS=desktop", "quick smoke groups sit on line 2")
-expect(not ss.startswith("GRAPHITE_SMOKE_GROUPS"), "quick smoke does not put assignments above the shebang")
+expect(ss.splitlines()[1] == "NESSALK_SMOKE_GROUPS=desktop", "quick smoke groups sit on line 2")
+expect(not ss.startswith("NESSALK_SMOKE_GROUPS"), "quick smoke does not put assignments above the shebang")
 
 # Inject script (generated, not prepended) already starts with #!.
-inj = generate_inject_script(["graphite-config-0.3.0-30-any.pkg.tar.zst"], host=host)
+inj = generate_inject_script(["nessalk-config-0.3.0-30-any.pkg.tar.zst"], host=host)
 expect(inj.startswith("#!"), "generated inject-packages.sh starts with #!")
 
 # Simulate a full serve tree the way qemu-install.py does.
@@ -278,14 +278,14 @@ expect(desk_sm == smoke_hosted, "full desktop smoke output is byte-identical to 
 
 # --- stall guard helpers ----------------------------------------------------
 expect(SELFTEST_STALL_S == 600, "SELFTEST_STALL_S is 10 minutes")
-expect(login_prompt_seen("graphite-test login: "), "login_prompt_seen matches graphite-test login:")
+expect(login_prompt_seen("nessalk-test login: "), "login_prompt_seen matches nessalk-test login:")
 expect(not login_prompt_seen("Started User Login Management."), "login_prompt_seen ignores User Login Management")
 expect(not login_prompt_seen("Starting User Login Management..."), "login_prompt_seen ignores Starting User Login Management")
-expect(not selftest_stalled("graphite-test login: ", 100, None), "selftest_stalled is false with no login_at")
-expect(not selftest_stalled("graphite-test login: \nSELFTEST: STAGE1 begin", 1000, 0, 600), "selftest_stalled is false once SELFTEST appears")
-expect(not selftest_stalled("graphite-test login: ", 599, 0, 600), "selftest_stalled is false before the limit")
-expect(selftest_stalled("graphite-test login: ", 600, 0, 600), "selftest_stalled is true at the limit with no SELFTEST")
-expect(selftest_stalled("graphite-test login: ", 900, 0, 600), "selftest_stalled is true after the limit with no SELFTEST")
+expect(not selftest_stalled("nessalk-test login: ", 100, None), "selftest_stalled is false with no login_at")
+expect(not selftest_stalled("nessalk-test login: \nSELFTEST: STAGE1 begin", 1000, 0, 600), "selftest_stalled is false once SELFTEST appears")
+expect(not selftest_stalled("nessalk-test login: ", 599, 0, 600), "selftest_stalled is false before the limit")
+expect(selftest_stalled("nessalk-test login: ", 600, 0, 600), "selftest_stalled is true at the limit with no SELFTEST")
+expect(selftest_stalled("nessalk-test login: ", 900, 0, 600), "selftest_stalled is true after the limit with no SELFTEST")
 
 # every known group is classified
 unknown = [g for g in KNOWN_GROUPS if g not in (
@@ -295,7 +295,7 @@ expect_eq(unknown, [], "every known group is smoke or selftest (or both)")
 
 # --- package injection script ----------------------------------------------
 script = generate_inject_script(
-    ["graphite-config-0.3.0-31-any.pkg.tar.zst", "graphite-agent-0.6.1-1-x86_64.pkg.tar.zst"],
+    ["nessalk-config-0.3.0-31-any.pkg.tar.zst", "nessalk-agent-0.6.1-1-x86_64.pkg.tar.zst"],
     host="http://10.0.2.2:8765",
 )
 fd, sp = tempfile.mkstemp(suffix=".sh")
@@ -309,8 +309,8 @@ expect("TEST-ONLY" in script, "inject script is marked TEST-ONLY")
 expect(INJECT_MARKER in script, "inject script writes the harness-injected marker")
 expect(INJECT_DIR in script, "inject script stores files under harness-test-packages")
 expect("pacman" in script and "-U" in script, "inject script uses pacman -U")
-expect("graphite-config-0.3.0-31-any.pkg.tar.zst" in script, "inject script names the first package")
-expect("graphite-agent-0.6.1-1-x86_64.pkg.tar.zst" in script, "inject script names the second package")
+expect("nessalk-config-0.3.0-31-any.pkg.tar.zst" in script, "inject script names the first package")
+expect("nessalk-agent-0.6.1-1-x86_64.pkg.tar.zst" in script, "inject script names the second package")
 expect('HOST="http://10.0.2.2:8765"' in script, "inject script uses the harness host")
 expect("$HOST/test-packages/$pkg" in script, "inject script fetches from host/test-packages/")
 expect("--from-live" in script, "inject script supports --from-live remount")
@@ -320,19 +320,19 @@ expect("subvol=@" in script, "inject --from-live mounts btrfs @")
 repo_add_cmds = [ln for ln in script.splitlines() if "repo-add" in ln and not ln.lstrip().startswith("#")]
 expect(not repo_add_cmds, "inject script never invokes repo-add (comments may mention it as forbidden)")
 expect("publish-repo" not in script, "inject script never calls publish-repo")
-expect("download.graphiteos.org" not in script, "inject script does not mention the public download host")
-# /var/lib/graphite/repo may appear only as something to never write; the dest is INJECT_DIR
+expect("download.nessalkos.org" not in script, "inject script does not mention the public download host")
+# /var/lib/nessalk/repo may appear only as something to never write; the dest is INJECT_DIR
 expect(
-    "INJECT_DIR=" in script and INJECT_DIR != "/var/lib/graphite/repo",
-    "inject dest is not the on-disk [graphite] repo",
+    "INJECT_DIR=" in script and INJECT_DIR != "/var/lib/nessalk/repo",
+    "inject dest is not the on-disk [nessalk] repo",
 )
-# A write to /var/lib/graphite/repo would look like a redirection or repo-add path.
+# A write to /var/lib/nessalk/repo would look like a redirection or repo-add path.
 # The template must not use that path as DEST.
 expect(
     "DEST=${ROOT}${INJECT_DIR}" in script or 'DEST=${ROOT}${INJECT_DIR}' in script,
     "inject DEST is INJECT_DIR (harness-test-packages)",
 )
-expect("GRAPHITE_PUBLISH_REPO" in script, "inject script refuses a publish environment")
+expect("NESSALK_PUBLISH_REPO" in script, "inject script refuses a publish environment")
 expect_raises(lambda: generate_inject_script([]), "empty package list errors")
 expect_raises(lambda: generate_inject_script(["../escape-1.0-1-any.pkg.tar.zst"]), "path-like package name errors")
 expect_raises(lambda: generate_inject_script(["foo.pkg.tar.zst;rm -rf /"]), "unsafe package name errors")
@@ -343,21 +343,21 @@ os.makedirs(www)
 info = stage_packages(www, [pkg1, pkg2], host="http://10.0.2.2:8765")
 expect_eq(
     info["names"],
-    ["graphite-config-0.3.0-31-any.pkg.tar.zst", "graphite-agent-0.6.1-1-x86_64.pkg.tar.zst"],
+    ["nessalk-config-0.3.0-31-any.pkg.tar.zst", "nessalk-agent-0.6.1-1-x86_64.pkg.tar.zst"],
     "stage_packages returns basenames",
 )
-expect(os.path.isfile(os.path.join(www, "test-packages", "graphite-config-0.3.0-31-any.pkg.tar.zst")), "package copied to test-packages/")
-expect(os.path.isfile(os.path.join(www, "test-packages", "graphite-config-0.3.0-31-any.pkg.tar.zst.sig")), "companion .sig is copied")
-expect(os.path.isfile(os.path.join(www, "test-packages", "graphite-agent-0.6.1-1-x86_64.pkg.tar.zst")), "second package copied")
-expect(not os.path.isfile(os.path.join(www, "test-packages", "graphite-agent-0.6.1-1-x86_64.pkg.tar.zst.sig")), "no .sig copied when absent")
+expect(os.path.isfile(os.path.join(www, "test-packages", "nessalk-config-0.3.0-31-any.pkg.tar.zst")), "package copied to test-packages/")
+expect(os.path.isfile(os.path.join(www, "test-packages", "nessalk-config-0.3.0-31-any.pkg.tar.zst.sig")), "companion .sig is copied")
+expect(os.path.isfile(os.path.join(www, "test-packages", "nessalk-agent-0.6.1-1-x86_64.pkg.tar.zst")), "second package copied")
+expect(not os.path.isfile(os.path.join(www, "test-packages", "nessalk-agent-0.6.1-1-x86_64.pkg.tar.zst.sig")), "no .sig copied when absent")
 expect(os.path.isfile(os.path.join(www, "inject-packages.sh")), "inject-packages.sh is written")
 expect(not os.path.exists(os.path.join(www, "repo")), "stage_packages does not create www/repo/")
 staged = open(os.path.join(www, "inject-packages.sh")).read()
-expect("graphite-config-0.3.0-31-any.pkg.tar.zst" in staged and "TEST-ONLY" in staged, "staged script has packages and TEST-ONLY")
+expect("nessalk-config-0.3.0-31-any.pkg.tar.zst" in staged and "TEST-ONLY" in staged, "staged script has packages and TEST-ONLY")
 rn2 = subprocess.run(["bash", "-n", os.path.join(www, "inject-packages.sh")], capture_output=True, text=True)
 expect_eq(rn2.returncode, 0, "staged inject-packages.sh passes bash -n")
 
-# Inject script refuses GRAPHITE_PUBLISH_REPO even before network (dry execution of that guard)
+# Inject script refuses NESSALK_PUBLISH_REPO even before network (dry execution of that guard)
 # by extracting and running just would need more scaffolding; the source check above is enough.
 
 # --- smoke_want -------------------------------------------------------------
@@ -365,7 +365,7 @@ smoke = Path("tests/smoke.sh").read_text()
 # Pull the function and evaluate it.
 fn = """
 smoke_want() {
-  local groups=${GRAPHITE_SMOKE_GROUPS:-all} g
+  local groups=${NESSALK_SMOKE_GROUPS:-all} g
   [[ $groups == all ]] && return 0
   local IFS=,
   for g in $groups; do
@@ -376,16 +376,16 @@ smoke_want() {
 }
 """
 def sw(groups, name):
-    env = {} if groups is None else {"GRAPHITE_SMOKE_GROUPS": groups}
+    env = {} if groups is None else {"NESSALK_SMOKE_GROUPS": groups}
     r = subprocess.run(
         ["bash", "-c", fn + 'smoke_want "$1"', "sw", name],
         env={**os.environ, **env} if env else os.environ,
     )
     # When groups is None we must unset, not inherit
     env2 = dict(os.environ)
-    env2.pop("GRAPHITE_SMOKE_GROUPS", None)
+    env2.pop("NESSALK_SMOKE_GROUPS", None)
     if groups is not None:
-        env2["GRAPHITE_SMOKE_GROUPS"] = groups
+        env2["NESSALK_SMOKE_GROUPS"] = groups
     r = subprocess.run(["bash", "-c", fn + 'smoke_want "$1"', "sw", name], env=env2)
     return r.returncode == 0
 
@@ -400,14 +400,14 @@ for g in ("theme", "control", "agent", "bar-optout", "settings", "gpu", "audio",
           "gamescope", "obs", "sync", "theme-store", "apps", "installer", "desktop"):
     expect("if smoke_want %s; then" % g in smoke, "smoke.sh wraps %s" % g)
 
-expect('GRAPHITE_SMOKE_GROUPS:-all' in smoke, "smoke.sh default groups are all")
+expect('NESSALK_SMOKE_GROUPS:-all' in smoke, "smoke.sh default groups are all")
 expect(smoke.strip().endswith('echo "SMOKE: DONE fails=$fails"'), "smoke.sh still ends with DONE")
 
 # --- selftest / autoinstall wiring ------------------------------------------
 selftest = Path("tests/selftest.sh").read_text()
 expect("SELFTEST_MODE:-full" in selftest, "selftest default mode is full")
 expect("selftest_want()" in selftest, "selftest has selftest_want")
-expect("quick: skipping graphite update" in selftest, "selftest quick skips update unless selected")
+expect("quick: skipping nessalk update" in selftest, "selftest quick skips update unless selected")
 expect("HARNESS_INJECT_HOST" in selftest, "selftest has inject fallback")
 # The full stage 1-4 path is still present
 expect("STAGE1 begin" in selftest and "STAGE3 normal boot: rollback test" in selftest and "STAGE4 after rollback" in selftest, "selftest stages 2-4 still present for desktop")
@@ -417,7 +417,7 @@ auto = Path("tests/autoinstall.sh").read_text()
 expect("inject-packages.sh" in auto, "autoinstall fetches optional inject-packages.sh")
 expect("--from-live" in auto, "autoinstall runs inject --from-live")
 expect("if curl -fsS" in auto and "inject-packages.sh" in auto, "autoinstall curl of inject is in an if (set -e safe)")
-expect("${GRAPHITE_TEST_PROFILE:-desktop}" in auto, "autoinstall still uses GRAPHITE_TEST_PROFILE")
+expect("${NESSALK_TEST_PROFILE:-desktop}" in auto, "autoinstall still uses NESSALK_TEST_PROFILE")
 
 # --- qemu-install.py is importable without starting QEMU --------------------
 # Bind a canary on the default harness port: import must not take it.

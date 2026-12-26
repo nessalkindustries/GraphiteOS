@@ -1,0 +1,32 @@
+#!/usr/bin/env bash
+# Nessalk Store launcher: opens the Quickshell app store window (nessalk-store).
+# Usage: nessalk-store [open|close|toggle] | nessalk-store <backend command> ...
+# Backend commands (catalog, bundles, search, plan, install, remove, enable-flatpak, status)
+# are passed straight to nessalk-store-backend, which prints JSON.
+set -uo pipefail
+HERE=$(dirname "$(readlink -f "$0")")
+
+case ${1:-open} in
+  catalog|bundles|search|plan|install|remove|enable-flatpak|status)
+    if [[ -x $HERE/nessalk-store-backend ]]; then exec "$HERE/nessalk-store-backend" "$@"; fi
+    exec nessalk-store-backend "$@" ;;
+  open|toggle|close)
+    # only this store window: match the qs command line of the nessalk-store config
+    if [[ $1 != open ]] && pgrep -f '^qs -c nessalk-store' >/dev/null; then pkill -f '^qs -c nessalk-store'; exit 0; fi
+    [[ $1 == close ]] && exit 0
+    pgrep -f '^qs -c nessalk-store' >/dev/null && exit 0
+    if ! command -v qs >/dev/null 2>&1; then
+      echo "Nessalk Store needs Quickshell (qs), which is not installed. Use the command line instead: nessalk-store-backend catalog | search Q | install ID" >&2
+      exit 1
+    fi
+    d=$HOME/.config/quickshell/nessalk-store; b=$HOME/.config/quickshell/nessalk-bar/Colors.qml
+    mkdir -p "$d"
+    if [[ -f $b ]] && ! cmp -s "$b" "$d/Colors.qml"; then cp "$b" "$d/Colors.qml"; fi
+    if [[ ! -f $d/shell.qml && -f /etc/skel/.config/quickshell/nessalk-store/shell.qml ]]; then
+      cp /etc/skel/.config/quickshell/nessalk-store/shell.qml "$d/shell.qml"
+    fi
+    setsid -f qs -c nessalk-store >/dev/null 2>&1 ;;
+  -h|--help|help)
+    sed -n '2,6p' "$0" | sed 's/^# \{0,1\}//' ;;
+  *) echo "usage: nessalk-store [open|close|toggle] | nessalk-store catalog|bundles|search|install|remove ..." >&2; exit 2 ;;
+esac
